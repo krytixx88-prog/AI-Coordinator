@@ -48,12 +48,14 @@ def groupe(agent: dict) -> str:
     return "utilisables" if agent["state"] == "ready" else "configurer"
 
 
-def capacites(agent: dict) -> str:
+def capacites(agent: dict, *, short: bool = False) -> str:
     """Ce qu'elle peut faire en mission, lu dans le référentiel que le moteur applique déjà."""
     import ressources
 
     sheet = next((s for s in ressources.raccordes() if s["id"] == agent["id"]), None)
     said = [sheet["usage"]] if sheet and sheet["usage"] else []
+    if short:
+        return said[0] if said else "non renseigné"
     said.append("réflexion avancée" if agent["advanced"] else "réflexion plus limitée")
     if sheet:
         said.append("peut modifier les fichiers" if sheet["ecriture"] else "lecture seule")
@@ -98,6 +100,32 @@ def _quota_context(agent: dict, gauges: list) -> list[str]:
     if ident == "ollama":
         return ["Exécution locale, sans quota fournisseur."]
     return ["Quota : dernier relevé communiqué." if gauges else "Quota non communiqué."]
+
+
+def _quota_resume(agent: dict, gauges: list) -> str:
+    """Short visible quota summary; no estimate if a window was not reported."""
+    if not agent["enabled"]:
+        return ""
+    unknown = [window for window in (agent["quota"] or "").split(" · ")
+               if "utilisation non communiquée" in window]
+    parts = [f"{name.removeprefix('Quota ')} : {used:.0f} % utilisé, {max(0, 100 - round(used))} % restant"
+             for name, used, _ in gauges] + unknown
+    ident = agent["id"]
+    if parts:
+        source = "Dernier relevé"
+        if ident == "claude":
+            date = re.search(r"Quota lu à sa dernière réponse, le (\d{2}/\d{2} à \d{2}:\d{2})", agent["detail"])
+            source = "Historique" + (f" le {date.group(1)}" if date else " (date inconnue)")
+        elif ident == "codex":
+            source = "Dernier relevé direct"
+        return f"{source} : " + " · ".join(parts)
+    if ident == "ollama":
+        return ""   # "Sur ce PC, sans quota" is already shown as the declared mode
+    if ident == "opencode":
+        return "Quota non chiffré"
+    if ident == "claude":
+        return "Quota actuel non communiqué"
+    return "Quota non communiqué"
 
 
 class AgentsView(QWidget):
@@ -236,8 +264,11 @@ class AgentsView(QWidget):
             self._reload_pending = True
             self._reload_force |= refresh
             return
-        if not self._agents or refresh:
-            self.message.setText("Vérification des connexions autorisées…")
+        if self._agents is None:
+            self._identites_locales(reading=True)
+            self.message.setText("Lecture des connexions autorisées : disponibilité et quotas non établis.")
+        else:
+            self.message.setText("Lecture en cours : les états et quotas affichés sont ceux du dernier relevé.")
         self.refresh_btn.setEnabled(False)
         self._runner.start(lambda: service.agents(refresh=refresh), self._afficher, self._echec)
 
@@ -250,9 +281,63 @@ class AgentsView(QWidget):
         return True
 
     def _echec(self, message: str) -> None:
-        self.message.setText("\n".join(filter(None, (message, self._verification_feedback))))
+        previous = ("Connexions non vérifiées." if self._agents is None else "Dernier relevé non actualisé.")
+        if self._agents is None:
+            self._identites_locales(reading=False)
+        self.message.setText("\n".join(filter(None, (previous, message, self._verification_feedback))))
         self.refresh_btn.setEnabled(True)
         self._relire_si_attendu()
+
+    def _afficher_politique(self, agents: list[dict]) -> None:
+        self.seuil.setCurrentIndex(max(0, self.seuil.findData(self._vm.coordination.pool.settings().get("seuil"))))
+        self.coordinator.clear()
+        self.coordinator.setEnabled(any(a.get('id') and a["enabled"] for a in agents))
+        self.coordinator.addItem("Automatique : meilleur agent avancé disponible", None)
+        for agent in agents:
+            if agent["id"] and agent["enabled"]:
+                self.coordinator.addItem(
+                    agent["label"] + ("" if agent["advanced"] else " · réflexion plus limitée"), agent["id"])
+                if agent["coordinator"]:
+                    self.coordinator.setCurrentIndex(self.coordinator.count() - 1)
+
+    def _identites_locales(self, *, reading: bool) -> None:
+        identities = getattr(self._vm.coordination, "agent_identities", None)
+        if callable(identities):
+            try:
+                agents = identities()
+            except Exception:
+                return    # the asynchronous reading still gets its chance
+            self._afficher_identites(agents, reading=reading)
+
+    def _afficher_identites(self, agents: list[dict], *, reading: bool) -> None:
+        """Show known identities and declared roles while connectivity remains unknown."""
+        self._afficher_politique(agents)
+        body = QWidget()
+        column = QVBoxLayout(body)
+        column.setContentsMargins(0, 0, 8, 0)
+        column.setSpacing(8)
+        column.addWidget(_texte("Agents déclarés · état en lecture" if reading else
+                                "Agents déclarés · état non vérifié", "sectionTitle"))
+        if not agents:
+            column.addWidget(_texte("Aucun agent déclaré dans cet environnement.", "muted"))
+        for agent in agents:
+            row = QFrame()
+            row.setObjectName("MissionCard")
+            line = QHBoxLayout(row)
+            line.setContentsMargins(16, 10, 16, 10)
+            line.setSpacing(12)
+            text = QVBoxLayout()
+            text.setSpacing(4)
+            text.addWidget(_texte(f"{agent['label']} · {agent['provider']}", "cardTitle"))
+            text.addWidget(_texte("Rôle déclaré : " + capacites(agent, short=True), "subtitle"))
+            line.addLayout(text, 1)
+            status = QLabel(("Autorisée · en lecture" if reading else "Autorisée · non vérifiée")
+                            if agent["enabled"] else "Non autorisée")
+            pastille(status, "neutral")
+            line.addWidget(status, 0, Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignRight)
+            column.addWidget(row)
+        column.addStretch()
+        self.zone.setWidget(body)
 
     def _afficher(self, agents: list[dict]) -> None:
         if self._relire_si_attendu():
@@ -267,21 +352,13 @@ class AgentsView(QWidget):
             self.message.setText(note)
             return
         self._agents, place = agents, self.zone.verticalScrollBar().value()
+        self._afficher_politique(agents)
         self.refresh_btn.setEnabled(True)
         self.message.setText(note)
-        self.coordinator.clear()
-        self.coordinator.setEnabled(any(a.get('id') and a["enabled"] for a in agents))
-        self.coordinator.addItem("Automatique : meilleur agent avancé disponible", None)
         body = QWidget()
         column = QVBoxLayout(body)
         column.setContentsMargins(0, 0, 8, 0)
         column.setSpacing(8)
-        for agent in agents:
-            if agent["id"] and agent["enabled"]:
-                self.coordinator.addItem(
-                    agent["label"] + ("" if agent["advanced"] else " · réflexion plus limitée"), agent["id"])
-                if agent["coordinator"]:
-                    self.coordinator.setCurrentIndex(self.coordinator.count() - 1)
         for key, title in GROUPES:
             members = [agent for agent in agents if groupe(agent) == key]
             if not members and (key != "utilisables" or not agents):
@@ -334,73 +411,75 @@ class AgentsView(QWidget):
         row = QFrame()
         row.setObjectName("MissionCard")
         row.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)
-        line = QHBoxLayout(row)
-        line.setContentsMargins(16, 12, 16, 12)
-        line.setSpacing(16)
-        text = QVBoxLayout()
-        text.setSpacing(4)
-        text.addWidget(_texte(f"{agent['label']} · {agent['provider']}" + (f"  ·  {agent['mode']}" if agent["mode"] else ""), "cardTitle"))
-        text.addWidget(_texte(capacites(agent), "subtitle"))
-        action = action_reelle(agent)
-        gauges = [g for g in quotas(agent["quota"]) if math.isfinite(g[1])] if agent["enabled"] else []
-        # Une IA prête ne montre que son usage, sa limite et son quota ; une IA en attente dit d'abord ce qui manque.
-        limite = agent["note"].split(". ", 1)[0].rstrip(".") + "." if agent["note"] else ""
-        shown = [agent["detail"] if key in ("configurer", "autoriser") else "", limite]
-        hint = action["hint"] if action and action["kind"] != "verifier" else ""
-        for value in shown:
-            if value:
-                text.addWidget(_texte(value, "muted"))
-        for value in _quota_context(agent, gauges):
-            text.addWidget(_texte(value, "muted"))
-        if agent["enabled"]:
-            for window in (agent["quota"] or "").split(" · "):
-                if "utilisation non communiquée" in window:
-                    text.addWidget(_texte(window, "muted"))
-        for name, used, when in gauges:
-            # The existing gauge shows the share consumed. Label the complement
-            # explicitly and keep the renewal date on its own wrapping line.
-            remaining = f"{max(0, 100 - round(used))} % restant"
-            gauge = jauge(name, used, remaining)
-            # The shared gauge's right label is normally single-line. Permit
-            # wrapping here so the additional remaining quota never widens the page.
-            for label in gauge.findChildren(QLabel):
-                if label.text().endswith(remaining):
-                    label.setWordWrap(True)
-            gauge.findChild(QProgressBar).setAccessibleName(f"{name} : {used:.0f} % utilisé, {remaining}")
-            text.addWidget(gauge)
-            if when:
-                text.addWidget(_texte(when, "muted"))
-        more = self._pli(agent["label"], "Détails")
-        quota = ("Quota : non vérifié" if not agent["enabled"] else "" if gauges else f"Quota : {agent['quota']}")
-        for value in ("" if agent["note"] in shown else agent["note"], hint, agent["access"], "" if agent["detail"] in shown else agent["detail"], quota, agent.get("proof", ""),
-                      *agent["models"], *agent["facts"]):
-            if value:
-                more.body_layout.addWidget(_texte(value, "muted"))
-        text.addWidget(more)
-        line.addLayout(text, 1)
-        side = QVBoxLayout()
-        side.setSpacing(8)
-        if key != "utilisables":
-            state, color = STATES["not_authorized" if key == "autoriser" else agent["state"]]
-            status = QLabel(state)
-            pastille(status, TEINTES[color][1] if color in TEINTES else "neutral")
-            side.addWidget(status, 0, Qt.AlignmentFlag.AlignRight)
+        column = QVBoxLayout(row)
+        column.setContentsMargins(12, 8, 12, 8)
+        column.setSpacing(3)
+
+        head = QHBoxLayout()
+        head.setSpacing(10)
+        head.addWidget(_texte(agent["label"], "cardTitle"), 1)
+        state, color = STATES["not_authorized" if key == "autoriser" else agent["state"]]
+        status = QLabel(state)
+        pastille(status, TEINTES[color][1] if color in TEINTES else "neutral")
+        head.addWidget(status, 0, Qt.AlignmentFlag.AlignVCenter)
         box = QCheckBox("Autorisée")
         box.setChecked(agent["enabled"])
         box.setEnabled(agent["id"] is not None)
         box.setToolTip("Coché : autorise la lecture de la connexion et du quota, et le travail confié par le coordinateur.")
         box.setAccessibleName(f"Autoriser {agent['label']}")
         box.toggled.connect(lambda on, i=agent["id"]: self._autoriser(i, on))
-        side.addWidget(box, 0, Qt.AlignmentFlag.AlignRight)
+        head.addWidget(box, 0, Qt.AlignmentFlag.AlignVCenter)
+        # Reuse the native disclosure's toggle in the compact heading. Its
+        # body remains below the summary and spans the entire card.
+        more = self._pli(agent["label"], "Détails")
+        more.toggle_btn.setStyleSheet("QPushButton { padding: 2px 6px; font-size: 12px; }")
+        more.layout().itemAt(0).layout().removeWidget(more.toggle_btn)
+        more.meta_label.hide()
+        head.addWidget(more.toggle_btn, 0, Qt.AlignmentFlag.AlignVCenter)
+        column.addLayout(head)
+
+        column.addWidget(_texte(" · ".join(filter(None, (agent["mode"], capacites(agent, short=True)))), "subtitle"))
+        action = action_reelle(agent)
+        gauges = [g for g in quotas(agent["quota"]) if math.isfinite(g[1])] if agent["enabled"] else []
+        if quota := _quota_resume(agent, gauges):
+            column.addWidget(_texte(quota, "muted"))
+        if key == "configurer" and agent["detail"]:
+            # The useful cause stays visible; the exact long explanation remains in Details.
+            cause = agent["detail"].split(". ", 1)[0].rstrip(".")
+            if len(cause) > 140:
+                cause = cause[:137].rsplit(" ", 1)[0] + "…"
+            column.addWidget(_texte(cause, "muted"))
+
+        # No information removed: retain exact roles, notes, provenance, gauges,
+        # dates, credentials guidance and the existing action explanations.
+        hint = action["hint"] if action else ""
+        for value in (f"Fournisseur : {agent['provider']}", agent["mode"], capacites(agent),
+                      agent["note"], hint, agent["access"], agent["detail"],
+                      "Quota : non vérifié" if not agent["enabled"] else f"Quota : {agent['quota']}",
+                      *_quota_context(agent, gauges)):
+            if value:
+                more.body_layout.addWidget(_texte(value, "muted"))
+        for name, used, when in gauges:
+            remaining = f"{max(0, 100 - round(used))} % restant"
+            gauge = jauge(name, used, remaining)
+            for label in gauge.findChildren(QLabel):
+                if label.text().endswith(remaining):
+                    label.setWordWrap(True)
+            gauge.findChild(QProgressBar).setAccessibleName(f"{name} : {used:.0f} % utilisé, {remaining}")
+            more.body_layout.addWidget(gauge)
+            if when:
+                more.body_layout.addWidget(_texte(when, "muted"))
+        for value in (agent.get("proof", ""), *agent["models"], *agent["facts"]):
+            if value:
+                more.body_layout.addWidget(_texte(value, "muted"))
+        column.addWidget(more)
         if action:
             button = QPushButton(action["text"])
             button.setToolTip(action["hint"])
             button.setAccessibleName(f"{action['text']} : {agent['label']}")
             button.setCursor(Qt.CursorShape.PointingHandCursor)
             button.clicked.connect(lambda _checked=False, a=agent: self._agir(a))
-            side.addWidget(button, 0, Qt.AlignmentFlag.AlignRight)
-        side.addStretch()
-        line.addLayout(side)
+            column.addWidget(button, 0, Qt.AlignmentFlag.AlignRight)
         return row
 
     def _autoriser(self, agent_id: str, enabled: bool) -> None:

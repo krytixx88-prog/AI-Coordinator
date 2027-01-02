@@ -118,9 +118,15 @@ def test_agents_ranges_par_ce_qu_ils_peuvent_faire_maintenant(agents):
     assert [groupe(a) for a in AGENTS] == ["utilisables", "autoriser", "configurer", "configurer"]
     assert titres(page) == ["Utilisables maintenant", "À autoriser", "À configurer ou en attente"]
     seen = said(page)
-    assert "Peut modifier les fichiers".lower() in seen.lower() and "Limite utile." in seen
-    for absent in ("Disponible\n", "Modèle fictif", "Fait fictif.", "Jamais vérifié.", "Oublier", "Diagnostic avancé"):
+    assert "Tous les rôles" in seen and "Disponible" in seen
+    for absent in ("Limite utile.", "Modèle fictif", "Fait fictif.", "Jamais vérifié.", "Oublier", "Diagnostic avancé"):
         assert absent not in seen + "\n", absent
+    from ai_coordinator_gui.widgets.disclosure_row import DisclosureRow
+    detail = next(r for r in page.zone.widget().findChildren(DisclosureRow) if r._title == "Détails")
+    assert not detail.is_expanded()
+    retained = "\n".join(label.text() for label in detail.findChildren(QLabel))
+    assert "peut modifier les fichiers" in retained.lower() and "Limite utile." in retained
+    assert "Modèle fictif" in retained and "Jamais vérifié." in retained
 
 
 def test_agents_seule_une_action_reelle_a_un_bouton(agents):

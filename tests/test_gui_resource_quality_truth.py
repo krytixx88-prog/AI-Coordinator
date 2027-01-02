@@ -202,3 +202,101 @@ def test_legacy_pytest_count_is_report_only_and_never_promoted_to_current_proof(
     if expected:
         assert "5 r\u00e9ussis" in text and "code non renseign\u00e9" in text
     assert _legacy_test_summary(row | {"argv": ["echo", "pytest"]}) == ("", False)
+
+
+def test_agent_identities_are_local_only_and_do_not_claim_availability():
+    from ai_coordinator_gui.services.coordination import CoordinationService
+    def forbidden(*args, **kwargs):
+        raise AssertionError('no provider contact or selection for identities')
+    pool = NS(agents={i:NS(id=i, label=i.capitalize(), provider='Fournisseur', advanced=True,
+                          status=forbidden, offers=forbidden) for i in ('claude','codex','ollama')},
+              settings=lambda:{'enabled':{'claude':True,'codex':False,'ollama':True},'coordinator':'ollama','seuil':.7},
+              status=forbidden, rediscover=forbidden, select=forbidden, observed=forbidden)
+    rows=CoordinationService.agent_identities(NS(pool=pool))
+    assert {r['id'] for r in rows}=={'claude','codex','ollama'}
+    assert next(r for r in rows if r['id']=='ollama')['coordinator']
+    assert not next(r for r in rows if r['id']=='codex')['enabled']
+    assert all(not ({'state','detail','quota','proof','action','models'} & r.keys()) for r in rows)
+
+
+def test_agents_initial_cards_and_policy_before_worker_then_real_results(monkeypatch):
+    app=QApplication.instance() or QApplication([])
+    real=[agent('claude',coordinator=True,quota='5 h : 20 % utilisé'),
+          agent('codex',enabled=False,state='not_authorized',quota='Non mesuré')]
+    keys=('id','label','provider','advanced','enabled','coordinator','mode')
+    service=NS(pool=NS(settings=lambda:{'seuil':.7}),other_resources=lambda:{},
+               agent_identities=lambda:[{k:r[k] for k in keys} for r in real],
+               agents=lambda **_:real)
+    page=AgentsView(NS(coordination=service))
+    pending=[]
+    monkeypatch.setattr(page._runner,'start',lambda work,done,failed:pending.append((work,done,failed)) or True)
+    page.recharger()
+    text=labels(page.zone.widget())
+    assert 'Claude' in text and 'Codex' in text and 'Rôle déclaré' in text
+    assert 'Autorisée · en lecture' in text and 'Non autorisée' in text
+    assert 'Disponible' not in text and 'restant' not in text and not page.zone.widget().findChildren(QProgressBar)
+    assert page.coordinator.currentData()=='claude' and page.seuil.currentData()==.7
+    work,done,_=pending.pop();done(work())
+    text=labels(page.zone.widget())
+    assert 'Utilisables maintenant' in text and '80 % restant' in text
+    assert 'état en lecture' not in text
+    old=page.zone.widget()
+    page.recharger(refresh=True)
+    assert page.zone.widget() is old and 'dernier relevé' in page.message.text()
+    _,_,failed=pending.pop();failed('Erreur de lecture')
+    assert page.zone.widget() is old and 'Dernier relevé non actualisé' in page.message.text()
+    page.deleteLater();app.processEvents()
+
+
+def test_agents_initial_failure_never_claims_connection_still_in_progress(monkeypatch):
+    app=QApplication.instance() or QApplication([])
+    real=agent('claude',coordinator=True)
+    keys=('id','label','provider','advanced','enabled','coordinator','mode')
+    service=NS(pool=NS(settings=lambda:{'seuil':None}),other_resources=lambda:{},
+               agent_identities=lambda:[{k:real[k] for k in keys}],agents=lambda **_:[])
+    page=AgentsView(NS(coordination=service))
+    pending=[]
+    monkeypatch.setattr(page._runner,'start',lambda work,done,failed:pending.append(failed) or True)
+    page.recharger()
+    pending[0]('Lecture impossible')
+    text=labels(page.zone.widget())
+    assert 'état non vérifié' in text and 'Autorisée · non vérifiée' in text
+    assert 'en lecture' not in text and 'Connexions non vérifiées' in page.message.text()
+    page.deleteLater();app.processEvents()
+
+
+def test_final_agent_cards_keep_fresh_quota_visible_and_cost_details_folded():
+    from PySide6.QtWidgets import QFrame
+    from ai_coordinator_gui.widgets.disclosure_row import DisclosureRow
+    app=QApplication.instance() or QApplication([])
+    service=NS(pool=NS(settings=lambda:{'seuil':None}),other_resources=lambda:{})
+    page=AgentsView(NS(coordination=service))
+    page._afficher([agent('claude', detail='Connecté. Quota lu à sa dernière réponse, le 02/01 à 06:12 : votre usage depuis n’y figure pas.',
+                         quota='5 h : 20 % utilisé · semaine : 61 % utilisé',note='Gardez les crédits payants désactivés.', proof='preuve exacte'),
+                    agent('codex', quota='5 h : 25 % utilisé · semaine : utilisation non communiquée')])
+    cards=[w for w in page.zone.widget().findChildren(QFrame) if w.objectName()=='MissionCard']
+    assert len(cards)==2
+    for card in cards:
+        more=next(r for r in card.findChildren(DisclosureRow) if r._title=='Détails')
+        assert more.body_widget.isHidden()
+        visible_summary='\n'.join(w.text() for w in card.findChildren(QLabel) if not more.isAncestorOf(w))
+        assert 'Disponible' in visible_summary and 'restant' in visible_summary
+        assert 'supplément' not in visible_summary.lower()
+        full=labels(more.body_widget).lower()
+        assert 'supplément' in full and 'fournisseur' in full
+        if visible_summary.splitlines()[0] == 'Claude':
+            assert 'historique le 02/01 à 06:12' in visible_summary.lower()
+            assert '20 % utilisé, 80 % restant' in visible_summary
+            assert '39 % restant' in visible_summary
+            assert 'crédits payants désactivés' in full and 'preuve exacte' in full
+        else:
+            assert 'dernier relevé direct' in visible_summary.lower()
+            assert '25 % utilisé, 75 % restant' in visible_summary
+            assert 'semaine : utilisation non communiquée' in visible_summary
+        assert card.findChildren(QProgressBar) # original gauge is still in the collapsible detail
+        more.toggle_btn.click()
+        assert more.is_expanded() and not more.body_widget.isHidden()
+        more.toggle_btn.click()
+        assert not more.is_expanded() and more.body_widget.isHidden()
+    assert 'supplément' in page.message.text().lower()
+    page.deleteLater();app.processEvents()

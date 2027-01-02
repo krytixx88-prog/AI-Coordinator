@@ -110,6 +110,23 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
 
     # ------------------------------------------------------------- agents
 
+    def agent_identities(self) -> list[dict]:
+        """Identities and local permissions only. No status, model or quota probe."""
+        from ressources import MODES, raccordes
+
+        sheets = {sheet["id"]: sheet for sheet in raccordes()}
+        settings = self.pool.settings()
+        rows = []
+        for agent in list(self.pool.agents.values()):
+            ident = agent.id
+            enabled = bool(settings["enabled"].get(ident))
+            sheet = sheets.get(ident)
+            rows.append({"id": ident, "label": agent.label, "provider": agent.provider,
+                         "advanced": agent.advanced, "enabled": enabled,
+                         "coordinator": enabled and settings["coordinator"] == ident,
+                         "mode": MODES[sheet["mode"]] if sheet else ""})
+        return rows
+
     def agents(self, *, refresh: bool = False) -> list[dict]:
         """Discover local tools, but probe connections and offers only for authorised agents."""
         from agents import AgentStatus
