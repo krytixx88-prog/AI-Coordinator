@@ -482,13 +482,39 @@ class CoordinationGuiTests(unittest.TestCase):
         self.assertIn("reste à fusionner séparément", service.synthese(service.runs.run(run_id))["suite"])      # dit une fois, dans la synthèse
         self.assertNotIn("reste à fusionner", missions.notice.text())
         self.assertNotIn("Cliquez sur", service.message(service.runs.run(run_id)))      # déjà fait : l'y inviter serait faux
-        # Finie, elle se replie au retour sur la page, garde son contrôle programmé et ne bloque aucune nouvelle demande.
-        service.plan_control(run_id, time.time() + 3600)
+        # Le parcours Scripted a réellement produit un contrôle avancé indépendant :
+        # il n'y a pas d'accord à programmer pour une preuve déjà acquise.
+        from agents import ADVANCED, STANDARD
+        from PySide6.QtWidgets import QLabel
+        delivered = service.runs.run(run_id)
+        self.assertTrue(service.advanced_review(run_id, run=delivered))
+        planned_at = time.time() + 3600
+        with self.assertRaisesRegex(ValueError, "Ce résultat ne peut plus"):
+            service.plan_control(run_id, planned_at, expected_head=delivered["head_sha"])
+        self.assertIsNone(service.planned_control(run_id))
+
+        # Représentons ensuite un résultat historique relu au niveau courant (et non avancé).
+        # Les preuves de l'auteur, de l'indépendance et de la révision restent cohérentes ;
+        # seules les deux traces du niveau de contrôle changent dans ce profil de test.
+        review = delivered["review"]
+        review_step, = [step for step in service.runs.steps(run_id) if step["kind"] == "review"]
+        self.assertEqual(review_step["level"], ADVANCED)
+        self.assertTrue(review["independent"])
+        self.assertEqual(review["commit"], delivered["head_sha"])
+        service.runs.update_step(review_step["id"], level=STANDARD)
+        service.runs.update_run(run_id, review=review | {"effective_level": STANDARD})
+        historic = service.runs.run(run_id)
+        self.assertFalse(service.advanced_review(run_id, run=historic))
+        self.assertEqual(service.mise_en_garde(historic), "")  # le contrôle indépendant courant reste valable
+        service.plan_control(run_id, planned_at, expected_head=historic["head_sha"])
+        # Intégrée, elle se replie, garde son contrôle programmé et ne bloque aucune nouvelle demande.
         self.win.navigate_to("dashboard")
         self.win.navigate_to("missions")
         self.assertTrue(missions.content.isHidden())
         self.assertFalse(missions.history.isHidden())
-        self.assertIsNotNone(service.planned_control(run_id))
+        self.assertEqual(service.planned_control(run_id), planned_at)
+        self.assertTrue(any("contrôle indépendant programmé" in label.text()
+                            for label in missions.history.findChildren(QLabel)))
         key = self.vm.coordination_project_id(self.vm.active_project_id)
         self.agent.frame = lambda c, p, base=self.agent.frame: base(c, p) | {"questions": []}
         self.agent.build = lambda c, p: (c / "calc.py").write_text((c / "calc.py").read_text(encoding="utf-8") + "# suite\n", encoding="utf-8") and "fait"
@@ -498,6 +524,7 @@ class CoordinationGuiTests(unittest.TestCase):
         self.assertEqual(service.runs.run(suivante)["state"], "delivered", service.runs.run(suivante)["message"])
         missions.recharger()
         self.assertEqual(missions._closed.count(run_id), 1)
+        self.assertEqual(service.planned_control(run_id), planned_at)
         missions.ouvrir(run_id)      # le rapport reste accessible
         self.assertFalse(missions.content.isHidden())
         self.assertFalse(missions.buttons["report"].isHidden())

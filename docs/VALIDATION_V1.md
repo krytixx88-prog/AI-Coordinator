@@ -1793,3 +1793,54 @@ Aucun de ces essais ne remplace la recette globale du produit.
   suppression et témoins de chemins/identité. Aucun fichier réel du
   PC nettoyé, aucune libération d'espace revendiquée, aucune
   immunité absolue aux modifications concurrentes revendiquée.
+
+
+## Premier jalon global natif Win11 du 2 janvier 2027, 03 h 28
+
+Révision exacte `06898eb4713a70ca80d2b1e6b10b28c03c99374e`,
+Python 3.12.10 / pytest 9.2.0, Qt offscreen, suite native séquentielle
+`python -m pytest -q --import-mode=importlib tests executor/tests qualification`
+(JUnit). Démarrage 02 h 46 min 45 s, fin 03 h 28 min 14 s,
+temps total 2488,297 s. **Code de sortie 1** ; 3 292 réussites,
+14 échecs, 4 exclusions, 9 sous-tests réussis, 3310 identifiants
+distincts (3319 entrées de bilan avec sous-tests), 0 erreur.
+Le SHA du dépôt après la suite est identique. Ce jalon n'est pas
+une qualification verte.
+
+Preuve locale `.local/recette-globale-06898eb4713a70ca80d2b1e6b10b28c03c99374e/`
+(gate, log, exitcode, JUnit SHA256
+d15586479b7889e94c1c5bf09e140edc246769b06dbcc37b0fee892835f313a9).
+Quatre exclusions liées aux liens symboliques refusés par Windows :
+découverte README, rotation, structure métier, exécutable/ancêtre
+symlink. Les protections de jonction et reparse Windows restent
+testées ; aucun succès de lien symbolique n'est inventé.
+
+Les 14 échecs sont reproduits par groupes, sans changer les
+règles du produit ni alléger les assertions historiques :
+
+- 11 cas `test_decision.py` : le faux RunStore n'offrait pas
+  le contrat de lecture du cadrage et son identifiant ; le service
+  réel dispose de ce contrat et de la migration additive. Fixture
+  complétée avec métadonnées absentes explicites ; 11/11 rouges sur
+  l'origine, 11/11 verts après. Fichier complet et métadonnées : 185/185, mêmes 175 identifiants que le jalon global ; seuls les onze échecs deviennent réussites.
+- 1 cas `test_enchainement.py` : le faux registre ne fournissait
+  pas la lecture du coût courant ; ajout de la lecture instrumentée
+  de la mission exacte, coût mesuré nul et aucun coût inconnu,
+  sans changer le garde. 1 rouge puis 17 contrôles verts
+  (voisins et nouveaux garde-fous).
+- 1 cas `test_gui_coordination.py` : ancien parcours demandait
+  reprogrammer un contrôle déjà avancé. Le refus de l'accord
+  redondant est désormais vérifié, puis le cas historique
+  indépendant de niveau courant est simulé explicitement pour
+  prouver le repli de la mission et le contrôle programmé.
+  1 rouge puis 3 contrôles Qt natifs verts, règles métier intactes.
+- 1 cas `test_referentiel_attendu.py` : faux service de synthèse
+  n'avait pas de journal d'événements pour lire l'état réel de
+  publication après intégration. Fixture avec journal vide, sans
+  modification du produit ; 1 rouge puis 17 contrôles ciblés verts.
+
+Ce sont des incohérences de banc avec les contrats nouveaux,
+pas quatorze défauts fonctionnels ni des échecs à masquer.
+Un nouveau jalon sur la révision finale est justifié, puisque
+le premier n'a pas abouti à une suite verte exacte. Les limites
+G1/G3/G5 et du relais Ollama/MXC restent distinctes.

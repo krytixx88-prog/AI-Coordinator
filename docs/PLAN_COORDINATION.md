@@ -1,6 +1,6 @@
 # Plan : comprendre fidèlement, coordonner sans copier-coller
 
-Établi le 23 décembre 2026 sur `developpement` (`c6ee447`). Applique [PILOTAGE_INTELLIGENT.md](PILOTAGE_INTELLIGENT.md) ; aucun moteur nouveau. Le constat ci-dessous date d'avant les travaux ; leur avancement est ici :
+Établi le 23 décembre 2026 sur `developpement` (`c6ee447`). Applique [PILOTAGE_INTELLIGENT.md](PILOTAGE_INTELLIGENT.md) ; aucun moteur nouveau. Le constat et le tableau ci-dessous sont historiques, datés de décembre 2026 ; les états courants sont dans [ROADMAP](ROADMAP.md), [TASKS](../TASKS.md) et les preuves datées [VALIDATION_V1](VALIDATION_V1.md). Ne pas réactiver les 31 anciennes branches réconciliées.
 
 | Lot | État | Preuve |
 |---|---|---|
@@ -619,7 +619,7 @@ Sans perte constatée : base verrouillée quelques secondes, fichiers en lecture
 **Décidé le 25 décembre 2026.** Télémétrie de Microsoft acceptée si elle est dite et si MXC est choisi. Protection de Codex gardée. Canal NVIDIA : coupé à la main par l'utilisateur, puis vérifié ([contrôle prêt](VALIDATION_V1.md#codex-sa-protection-gardée-25-décembre-2026)). M6 devient nécessaire à QF3 : sans MXC, la version installée ne peut pas employer Codex sur un projet.
 
 ## 5. Règles d'exécution
-- Un seul agent écrit dans un fichier à la fois. `framing_sources.py` et `reflection.py` sont visés par la branche `feature/r2-source-sections`, encore active : la terminer ou la geler avant les lots 1 et 3. Ses idées (sections, intention, révision unique) et ses tests sont réutilisables, son fichier actuel ne l'est pas.
+- Un seul agent écrit dans un fichier à la fois. `framing_sources.py` et `reflection.py` étaient visés au 23 décembre par la branche `feature/r2-source-sections` (alors active). Les branches historiques ont été réconciliées ; ne pas la réactiver. Ses idées (sections, intention, révision unique) et ses tests sont réutilisables, son fichier actuel ne l'est pas.
 - FICSIT AI reste en lecture seule ; les essais se font sur une copie.
 - Aucune dépense, aucun agent ajouté sans accord. Copilot et Gemini ont un programme présent sur ce PC, non essayé ; Kiro, Goose et Kilo n'ont pas été trouvés dans les commandes du poste.
 - Un lot n'est « démontré » qu'avec une preuve réelle inscrite dans [VALIDATION_V1.md](VALIDATION_V1.md).

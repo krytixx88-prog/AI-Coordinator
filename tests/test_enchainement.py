@@ -341,13 +341,19 @@ def test_le_suivi_du_cadrage_suivant_accepte_la_fin_d_activite(monkeypatch):
     import reflection
 
     monkeypatch.setattr(reflection, "voeu_cadrage", lambda *a, **k: ("", 1))
-    saved, events = [], []
+    saved, events, reads = [], [], []
+    run = {"id": "mission", "project_id": "projet", "root": "dossier", "spent": 0.0, "spent_unknown": ""}
+
+    def current(run_id):
+        reads.append(run_id)
+        assert run_id == run["id"]
+        return dict(run)
 
     class Service(ObjectifsMixin):
         def __init__(self):
             self._init_objectifs()
             self.store = SimpleNamespace(framings=lambda project_id: saved)
-            self.runs = SimpleNamespace(event=lambda run_id, message: events.append(message))
+            self.runs = SimpleNamespace(run=current, event=lambda run_id, message: events.append(message))
 
         @contextmanager
         def _dossier_de(self, run):
@@ -360,10 +366,10 @@ def test_le_suivi_du_cadrage_suivant_accepte_la_fin_d_activite(monkeypatch):
             saved.append({"idea": idea})
 
     service = Service()
-    run = {"id": "mission", "project_id": "projet", "root": "dossier"}
     objectif = {"accord": "accord", "reste": ["test"], "total": 2, "demande": "test", "gratuit": ""}
     assert service._cadrer_suite(run, objectif) == saved[0]
     assert events == [reflection.SANS_AVANCEE + " : relais"]
+    assert reads == [run["id"]]
 
 
 def test_un_defaut_interne_de_cadrage_est_trace_et_borne():

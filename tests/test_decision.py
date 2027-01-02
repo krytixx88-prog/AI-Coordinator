@@ -1388,9 +1388,14 @@ def _tests_section(engine, run, **details):
     from types import SimpleNamespace
 
     run.update(title='Calcul', branch='travail', base_branch='base', active_s=0, running_since=None,
-               corrections=0, spent=0, spent_unknown=0)
+               corrections=0, spent=0, spent_unknown=0, framing_id='f')
     engine.pool = SimpleNamespace(agents={})
     engine.runs.calls = lambda _id: []
+    # This fixture renders recorded checks without a framing or any AI call.
+    def no_framing_authorship(framing_id):
+        assert framing_id == run['framing_id']
+        return {'final': None, 'participants': []}
+    engine.runs.framing_authorship = no_framing_authorship
     engine.reliability = lambda _id: []
     engine.runs.steps = lambda _id: [
         dict(kind=kind, title=kind, detail=detail, agent='local', model='', reason='', duration_s=2, attempts=1)

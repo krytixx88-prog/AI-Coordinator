@@ -777,6 +777,7 @@ def test_d66_zero_blockage_is_green_only_on_complete_facts(run, blocages, vert):
 def _bureau_fini(integre=''):
     desk = CoordinationService.__new__(CoordinationService)
     desk.engine = SimpleNamespace(integrated=lambda _id: integre, sent=lambda _id: '')
+    desk.runs = SimpleNamespace(events=lambda _id: [])  # no publication event in this fixture
     desk.agent_label = str
     return desk
 
