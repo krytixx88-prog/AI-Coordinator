@@ -10,7 +10,7 @@
 
 | Ordre | Travail | Condition pour clôturer |
 |---|---|---|
-| 1 | G1/G2 : travailler depuis le vrai dépôt `developpement` | Version source et profil préservés ; vrai projet sélectionné, structure métier compréhensible ; diagnostic d'échec des tests dans l'enceinte identifié et corrigé sur preuve. |
+| 1 | G1/G2 : rendre le vrai projet clair et utilisable | Version source actuelle ouverte en aperçu sur copie des 8 projets ; prochaine action explicite, arborescence source lisible, missions historiques distinctes et outils réellement compréhensibles. Diagnostic d'échec des tests dans l'enceinte identifié et corrigé sur preuve, sans suite complète automatique. |
 | 2 | G1 : enchaîner des corrections utiles, par capacités G1.1-G1.8 ([ROADMAP](docs/ROADMAP.md)) | Publication automatique prouvée par application pour CSV `9c8449d` après validation superviseur ; cadrage/rejeu exact `b680805a` prouvés, contrôle avancé indépendant réel par Codex obtenu (3/3 critères, 0 €), candidat suspendu pour réserve Unicode reproduite et balayage non amélioré. Contrôle approfondi automatique implémenté/testé, déclenchement automatique réel restant. Reste chaîne réelle sans réserve manuelle et mode sans Claude/Codex (exigence conservée). |
 | 3 | G3 : apprendre des corrections | Rappel mesuré sur une mission suivante, contexte valide et invalidation vérifiés. |
 | 4 | G2/G4 : qualification technique et ergonomie de la version unique | S4 mesuré sur le PC, contrôles adaptés, relais Ollama/MXC empaqueté, interface utilisable ; une suite complète au jalon. |

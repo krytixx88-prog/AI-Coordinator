@@ -9,6 +9,7 @@ autorisée par défaut. Une livraison n'est pas déclarée validée lorsque les 
 1. Lancez l'installateur `AI-Coordinator-…-Installation.exe`, puis ouvrez **AI Coordinator** depuis le Bureau.
    Git est nécessaire aux interventions de développement utilisant un dépôt, pas à la définition de tout projet.
    Pour le développement d’AI Coordinator : `Lancer AI Coordinator.cmd` ou `installer.ps1`.
+   Pour essayer les changements du dépôt sans réinstaller : `Lancer AI Coordinator - apercu.cmd` ouvre la version source sur la copie de profil prévue dans `.local/mode-developpement-actuel`, avec les reprises et essais automatiques suspendus. Fermer puis rouvrir l’aperçu pour charger une nouvelle révision ; l’installation et le profil d’origine restent séparés.
 2. Dans **Agents IA**, vérifiez les ressources autorisées disponibles. Claude : `claude auth login` ;
    Codex : connexion dans l'application Codex. Un contrôle avancé indépendant reste exigé pour les travaux
    standards, complexes ou sensibles ; une réparation simple, bornée et prouvée peut suivre le contrôle limité prévu, avec réserve.
