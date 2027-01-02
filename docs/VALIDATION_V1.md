@@ -2195,3 +2195,36 @@ Archive/temp/EXE supprimés après contrôle d'identité ; pas
 d'installation, pas d'appel Ollama/MXC/IA ni CUA, pas de profil réel
 modifié. Transport Ollama/MXC empaqueté encore non éprouvé. Pas de
 qualification opérationnelle complète ni promotion de main.
+
+## Premier contrôle avancé réellement indépendant — 2 janvier 2027, 09 h 36
+
+Après accord explicite de Guillaume, protection MXC activée sur le profil
+de développement par le service normal, puis réouverture et contrôle
+d'intégrité du moteur ; prévol Codex sandbox réel et fermeture des modules
+personnels réussis, aucun appel de modèle au prévol. Quota officiel reçu :
+0 % utilisé sur 5 h, 4 % semaine, crédits hasCredits=false, unlimited=false,
+ordinaryUsageAllowed=true, limite non atteinte.
+
+Sur mission `b680805a-c0b3-4ea9-9d2b-9499686e71db`, candidat exact
+`755257af3ae2811e7ff481f3d1261df5ae1dc04c` intact, contrôleur Codex seul
+(développeur Sonnet distinct), niveau 3 effectif, modèle exact non communiqué,
+réflexion élevée. Contrôle normal du moteur limité à l'agent autorisé, par
+accord explicite et vérification de coût actualisée, sans relancer le
+développement ni déclencher la correction. Appel réel id19, étape38
+terminée, 76,812 s, 176 507 tokens entrée et 2 591 sortie, résultat ok,
+coût enregistré **0,00 €**. Quota après 2 % sur 5 h, 4 % semaine, crédits
+toujours absents.
+
+**Avis favorable indépendant, 3/3 critères atteints**, 17 tests ciblés
+réussis (preuve avant/après déjà consignée). Réserve mineure signalée par
+Codex : différence entre équivalence de casse regex et casefold. Supervision
+a reproduit directement sur le candidat exact, sans modification : CSV
+`q;prix;Prix;PRİX / 2;5;50;500`, demande `q * PRIX` donne
+`{'q * PRİX': '1000'}` au lieu du résultat ambigu vide ; sans dernière colonne
+le résultat est vide. Montant erroné confirmé, à corriger plutôt qu'intégrer
+tel quel. Aucune correction, intégration ni publication du candidat ; rapport
+provisoire actualisé, contrôle réel sauvegardé, ancienne attente Codex levée.
+Candidat toujours suspendu. Cette preuve couvre le contrôle avancé indépendant
+G1.7 sur une révision réelle, pas son déclenchement automatique ni une chaîne
+complète G1/G3/G5. Préserver Codex comme contrôleur distinct lors de la
+correction, sous vérification de coût actuelle.

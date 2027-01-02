@@ -11,7 +11,7 @@
 | Ordre | Travail | Condition pour clôturer |
 |---|---|---|
 | 1 | G1/G2 : travailler depuis le vrai dépôt `developpement` | Version source et profil préservés ; vrai projet sélectionné, structure métier compréhensible ; diagnostic d'échec des tests dans l'enceinte identifié et corrigé sur preuve. |
-| 2 | G1 : enchaîner des corrections utiles, par capacités G1.1-G1.8 ([ROADMAP](docs/ROADMAP.md)) | Publication automatique prouvée par application pour CSV `9c8449d` après validation superviseur ; cadrage/rejeu exact `b680805a` prouvés, résultat suspendu sans contrôle avancé et balayage non amélioré. Contrôle approfondi automatique implémenté/testé, preuve réelle restante. Reste chaîne réelle sans réserve manuelle et mode sans Claude/Codex (exigence conservée). |
+| 2 | G1 : enchaîner des corrections utiles, par capacités G1.1-G1.8 ([ROADMAP](docs/ROADMAP.md)) | Publication automatique prouvée par application pour CSV `9c8449d` après validation superviseur ; cadrage/rejeu exact `b680805a` prouvés, contrôle avancé indépendant réel par Codex obtenu (3/3 critères, 0 €), candidat suspendu pour réserve Unicode reproduite et balayage non amélioré. Contrôle approfondi automatique implémenté/testé, déclenchement automatique réel restant. Reste chaîne réelle sans réserve manuelle et mode sans Claude/Codex (exigence conservée). |
 | 3 | G3 : apprendre des corrections | Rappel mesuré sur une mission suivante, contexte valide et invalidation vérifiés. |
 | 4 | G2/G4 : qualification technique et ergonomie de la version unique | S4 mesuré sur le PC, contrôles adaptés, relais Ollama/MXC empaqueté, interface utilisable ; une suite complète au jalon. |
 | 5 | G5 : deux parcours réels Q-A à Q-I | 0/2 à ce jour. FICSIT AI prioritaire puis second objectif pertinent ; Skali ensuite. |
@@ -27,7 +27,7 @@
 
 ## Derniers résultats acquis — pas le verdict de la fusion
 
-- Cadrages réels rapport `85035a3a`, `9fbdca8f`, `90243c44` : 14 appels, 11 rejetés, 206,37 s, 0 € rapporté, aucun lot ni lancement. Relais 7B→9B et consigne par lot corrigée effectivement appliqués ; les notes métier restent insuffisantes. Aucun nouvel essai identique ; ressource de niveau 2 plus compétente à coût actuel vérifié, et contrôle avancé indépendant du candidat tableaux sous MXC avec consentement de l'utilisateur.
+- Cadrages réels rapport `85035a3a`, `9fbdca8f`, `90243c44` : 14 appels, 11 rejetés, 206,37 s, 0 € rapporté, aucun lot ni lancement. Relais 7B→9B et consigne par lot corrigée effectivement appliqués ; les notes métier restent insuffisantes. Aucun nouvel essai identique ; ressource de niveau 2 plus compétente à coût actuel vérifié, et correction bornée du candidat tableaux avant recontrôle indépendant.
 
 - Relais D66 local borné à une autre révision admissible de même niveau et aux lots rejetés si nécessaire : 22 tests ciblés, 257 voisins, 14 contrôles finaux ; deux relais réels observés sans abonnement, arrêt sûr, pas de cadrage livré. Consigne corrigée : 4 contradictions→0, six tests dédiés et 174 voisins verts, budget inchangé.
 
@@ -38,7 +38,7 @@
 - `54ca846` modèle/niveau réel du cadrage et participants, historique non inventé (89+21+10 tests). `3191a15` coût cumulé inconnu bloque nouvel engagement automatique (64 tests). `a6f49f0` opération non-Git strictement limitée aux anciens caches Python authentifiés, quarantaine/restauration, aucune suppression définitive, 26 tests natifs et scénario Qt fictif. Voir VALIDATION_V1 ; aucune qualification opérationnelle globale ni optimisation réelle du PC déclarée.
 
 
-- `096fb8d` D66 relais (6 rouges puis 220+12 verts), `6b749c5` garde-fous contrôle automatique (86 passages), `256cf89` statut/retrait visible à 960×640 (15 tests). Mission réelle tableaux `b680805a` candidat `755257af` : cadrage Qwen→Sonnet réussi, 17/17 enceinte, rejeu exact par application 1 rouge +16 verts →17 verts, oracle 10/10 contre 3/10 avant. Aucun gain du balayage (quadratique) et contrôle avancé indisponible ; **suspendue, non intégrée**. Voir VALIDATION_V1.
+- `096fb8d` D66 relais (6 rouges puis 220+12 verts), `6b749c5` garde-fous contrôle automatique (86 passages), `256cf89` statut/retrait visible à 960×640 (15 tests). Mission réelle tableaux `b680805a` candidat `755257af` : cadrage Qwen→Sonnet réussi, 17/17 enceinte, rejeu exact par application 1 rouge +16 verts →17 verts, oracle 10/10 contre 3/10 avant. Aucun gain du balayage (quadratique) ; contrôle Codex niveau 3 réel après activation MXC : 3/3 critères atteints, 0 €, réserve Unicode confirmée par supervision. **Suspendue, non intégrée**, correction puis recontrôle indépendant à décider. Voir VALIDATION_V1.
 
 
 - `5f1ac8c` contrôle avancé niveau3 exact distinct du niveau standard (286+26 tests) ; `a710384` opt-in automatique sans frais (20+13+31+42 contrôles et chaîne 3 missions simulées). Mesure S4 Win11 dd69ff7 : 79 identifiants identiques, 6 passages, gain médian total 3 %, pas de suite globale. Portable `7aae685` smoke complet, relais Ollama/MXC non prouvé (accord visuel expiré). Cadrage réel local `499afb0b` : deux sources exactes, 4 lots d'extraction, synthèse hors budget, aucun lancement. Voir VALIDATION_V1 ; aucune qualification G1/G3/G5 complète.
