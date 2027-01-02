@@ -1331,19 +1331,30 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
             chunk_rules += explicit_note_rule + ' Requested source ids: ' + ', '.join(sorted(named_ids)) + '.'
         semantic_failed = []
         relay_calls = 0
+        local_semantic_relay = None
 
-        def alternate(rules_text, body_text, schema_):
+        def alternate(rules_text, body_text, schema_, *, semantic=False):
+            nonlocal local_semantic_relay
             if (not named_ids or max_input_chars is not None or relay_calls >= MAX_CHUNKS
                     or not isinstance(provider, _AgentProvider)):
                 return None
-            relay = provider.synthesis_relay()
+            relay = provider.synthesis_relay(semantic=semantic)
             if relay is None:
                 return None
+            if semantic and relay.agent.id == provider.agent.id and relay.agent.key != provider.agent.key:
+                local_semantic_relay = relay
             # Same bounded source/run payload and schema, never an inflated context.
             if len(rules_text) + len(body_text) > 60_000:
                 return None
-            if relay.context_budget and not relay.can_fit_synthesis(rules_text, body_text, schema_):
+            if relay is local_semantic_relay and not relay.context_budget:
                 return None
+            try:
+                if relay.context_budget and not relay.can_fit_synthesis(rules_text, body_text, schema_):
+                    return None
+            except (OSError, ValueError, TypeError):
+                if relay is local_semantic_relay:
+                    return None
+                raise
             return relay
 
         def relay_send(relay, rules_text, body_text, schema_):
@@ -1618,10 +1629,12 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
         # A reference-only answer is not evidence. If nothing useful was
         # recovered, relay the complete bounded request once, not every chunk.
         useful = any(extracted[k] for k in ('requirements', 'assumptions', 'exclusions', 'risks', 'dependencies', 'questions'))
+        full_attempted = False
         if semantic_failed and not useful and not missing and not failed_chunks:
             relay_rules = rules + explicit_note_rule + ' Requested source ids: ' + ', '.join(sorted(named_ids)) + '.'
-            relay = alternate(relay_rules, data, schema)
+            relay = alternate(relay_rules, data, schema, semantic=True)
             if relay is not None:
+                full_attempted = True
                 answer = _clean_snapshot_lists(relay_send(relay, relay_rules, data, schema))
                 if (not invalid_fields(answer) and not answer['missing_sources']
                         and named_ids <= set(answer['sources']) <= set(refs)
@@ -1632,13 +1645,15 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
                     return answer
                 if answer is not None:
                     _notify_rejected('non_substantive_relay', last_raw)
-        elif semantic_failed and useful and not missing and not failed_chunks:
-            # Keep genuinely useful extraction. Repeat only failed independent
-            # chunks with the one authorised alternate, within the same cap.
+        if (semantic_failed and (useful or local_semantic_relay is not None and not full_attempted)
+                and not missing and not failed_chunks):
+            # Keep genuinely useful extraction. A different local revision whose
+            # full request did not fit can also retry only the failed chunks.
+            # Never retry individual chunks after a full relay was actually sent.
             remaining = []
             for index, (label, chunk_evidence, body, chunk_schema, key) in enumerate(semantic_failed):
                 relay_rules = chunk_rules + '\nCite exactly the source keys and provide substantive notes.'
-                relay = alternate(relay_rules, body, chunk_schema)
+                relay = alternate(relay_rules, body, chunk_schema, semantic=True)
                 answer = relay_send(relay, relay_rules, body, chunk_schema) if relay is not None else None
                 if (not invalid_fields(answer, CHUNK_SCHEMA['required']) and not answer['missing_sources']
                         and valid_chunk_references(answer, chunk_evidence)
@@ -1727,9 +1742,9 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
         # or re-reading successful chunks. An explicit caller cap stays strict.
         def fits_synthesis(candidate_rules, candidate_data=None, *, exact=False):
             candidate_data = synth_data if candidate_data is None else candidate_data
-            if not exact and len(candidate_rules) + len(candidate_data) <= target_chars:
+            if local_semantic_relay is None and not exact and len(candidate_rules) + len(candidate_data) <= target_chars:
                 return True
-            check = getattr(provider, 'can_fit_synthesis', None)
+            check = getattr(local_semantic_relay or provider, 'can_fit_synthesis', None)
             if max_input_chars is not None or not callable(check):
                 return False
             try:
@@ -1754,8 +1769,9 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
             if fits_synthesis(candidate_rules, candidate_data, exact=True):
                 synth_request, synth_data, synth_rules = candidate, candidate_data, candidate_rules
                 compact_catalogue = fits = True
-        relay = alternate(synth_rules, synth_data, synth_schema) if not fits else None
-        if not fits and relay is None:
+        relay = (alternate(synth_rules, synth_data, synth_schema, semantic=local_semantic_relay is not None)
+                 if local_semantic_relay is not None or not fits else None)
+        if (not fits or local_semantic_relay is not None) and relay is None:
             # Never crop a verified list or the durable reference just to buy a
             # synthesis. Unknown evidence stays unknown, not an accepted plan.
             reason = ('référentiel ou preuves nécessaires hors budget de synthèse'

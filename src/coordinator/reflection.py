@@ -19,7 +19,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import mxc
-from agents import ADVANCED, ECONOMY, LEVELS, PREFERENCE_NON, READ, STANDARD, AgentError, appel_autorise, appliquer_voeu, gratuit_strict, voeu_gratuit
+from agents import ADVANCED, ECONOMY, LEVELS, PREFERENCE_NON, READ, STANDARD, AgentError, OllamaAgent, appel_autorise, appliquer_voeu, gratuit_strict, voeu_gratuit
 from framing import analyze, conversation
 from framing_sources import selectionner_sources, utile_a, collect_project, inventaire, selection, collect_named_code_sources, CODE_SUFFIXES
 from local_history import prefix
@@ -341,11 +341,11 @@ class _AgentProvider:
             self.context_budget = {**self.context_budget, 'max_input_chars': max(
                 1, self.context_budget['max_input_chars'] - len(self._EXPLICIT_NOTE))}
 
-    def synthesis_relay(self):
+    def synthesis_relay(self, *, semantic=False):
         # One alternative per framing, only when the caller supplied an approved route.
         if self.relay_factory is not None:
             factory, self.relay_factory = self.relay_factory, None
-            self._relay = factory()
+            self._relay = factory(semantic=semantic)
         return self._relay
 
     def author_metadata(self):
@@ -626,7 +626,7 @@ def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None,
 
         def work(selected):
             nonlocal final_agent
-            def relay_factory():
+            def relay_factory(*, semantic=False):
                 # A bounded repair needing more judgement warrants the ordinary
                 # level, not an unrestricted upgrade to advanced models.
                 excluded = [selected.id]
@@ -636,11 +636,48 @@ def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None,
                     excluded.extend(candidate.using(m.name).key for m in candidate.models if m.level > STANDARD)
                 choice = pool.select(level=STANDARD, strict_level=True, gratuit=voeu, exclude=tuple(excluded))
                 if choice is None or choice.level != STANDARD:
+                    # No admissible other provider: one different *revision* of a
+                    # local model may interpret rejected semantic notes. This does
+                    # not qualify another model as an independent reviewer.
+                    local = pool.agents.get(selected.id)
+                    if (not semantic or voeu != 'exigence' or not isinstance(selected, OllamaAgent)
+                            or not isinstance(local, OllamaAgent) or not local.models
+                            or selected.subscription is not False):
+                        return None
+                    offered = selected._offered_digests
+                    rejected_digest = offered.get(selected.model)
+                    known = lambda value: isinstance(value, str) and re.fullmatch(r'[0-9a-f]{64}', value)
+                    if not known(rejected_digest):
+                        return None
+                    aliases = [local.using(name).key for name, digest in offered.items()
+                               if not known(digest) or digest == rejected_digest]
+                    away = (*[a.id for a in pool.agents.values() if a.id != local.id], selected.key, *aliases)
+                    try:
+                        choice = pool.select(level=STANDARD, strict_level=True, gratuit=voeu, exclude=away)
+                    except AgentError as exc:
+                        if exc.kind in ('cancelled', 'walls'):
+                            raise
+                        return None
+                    if (choice is None or choice.level != STANDARD or not isinstance(choice.agent, OllamaAgent)
+                            or choice.agent.id != selected.id or choice.agent.key == selected.key
+                            or choice.agent.subscription is not False):
+                        return None
+                    current = choice.agent._offered_digests
+                    digest = current.get(choice.agent.model)
+                    if current.get(selected.model) != rejected_digest or not known(digest) or digest == rejected_digest:
+                        return None
+                try:
+                    relay = _AgentProvider(choice.agent.written_once(), folder, cancel, measures, watch, voeu,
+                                           explicit_sources=True, level=choice.level)
+                except (OSError, ValueError, TypeError):
+                    if choice.agent.id == selected.id:
+                        return None
+                    raise
+                if choice.agent.id == selected.id and not relay.context_budget:
                     return None
                 if watch is not None:
                     watch(f'Relais du cadrage borné au niveau {LEVELS[STANDARD]} : {choice.agent.label} ({choice.agent.model or "défaut"})')
-                return _AgentProvider(choice.agent.written_once(), folder, cancel, measures, watch, voeu,
-                                      explicit_sources=True, level=choice.level)
+                return relay
 
             provider = _AgentProvider(selected.lighter() if light else selected.written_once(), folder, cancel,
                                       measures, watch, voeu, explicit_sources=ciblee, level=selected_levels.get(selected.key),

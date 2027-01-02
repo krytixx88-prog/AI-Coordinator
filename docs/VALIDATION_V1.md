@@ -2021,3 +2021,52 @@ après **OpenCode DeepSeek V4.1 Flash Free niveau 1** ; contrôle prospectif
 échec récent déclaré pour ces deux choix. Le cadrage reste Ollama niveau 2.
 C'est la preuve du meilleur arbitrage dans ce contexte, pas encore une
 mission livrée ; aucun appel de modèle, aucun changement de profil.
+
+## Relais D66 entre révisions locales — 2 janvier 2027, 05 h 06
+
+Cadrage réel `85035a3a-3134-41c6-b81e-85567765c832` sur `6ede8c9`,
+profil de développement, gratuit obligatoire, demande de correction
+rapport (coût positif sous un centime non arrondi à zéro, format usuel,
+zéro et part inconnue distincte). 62,88 s, 4 appels Ollama
+qwen2.5-coder:7b niveau 2, 3 rejetés et 1 checkpoint partiel, sorties
+55/55/61/58 tokens, 0 € mesuré et aucune part inconnue, aucun abonnement.
+Les sources exactes `HEAD:src/coordinator/rapport.py` et
+`HEAD:tests/test_rapport.py` avaient été collectées et divisées dans les
+lots 1–3 ; les réponses de 149 caractères ont été rejetées pour
+`non_substantive_chunk_notes` (pas une absence de source ni un JSON
+invalide). Le quatrième lot inventaire ne contenait pas de preuve utile.
+Résultat : aucun lot, aucune étape, aucune référence exacte exploitable.
+Aucun lancement de développement, aucune mutation du dépôt.
+
+Deux défauts reproduits sans inférence par vrai `reflection.reflect`,
+AgentPool/Ollama.variants et analyse des lots, avec inventaires simulés :
+(1) le relais excluait le fournisseur Ollama entier même si une autre
+révision locale connue de niveau 2 était éligible ; (2) le relais pouvait
+refuser la demande entière par manque de contexte alors que les seuls
+lots rejetés pouvaient tenir individuellement. Deux contre-exemples rouges.
+
+Relais inter-fournisseur existant prioritaire et inchangé. Seulement
+après rejet sémantique, politique stricte gratuite, Ollama réellement
+disponible et aucun autre fournisseur admissible au niveau courant :
+une seule autre révision locale de digest SHA256 connu distinct, inventaire
+vérifié, alias/revision initiale exclus, niveau courant effectif.
+Un changement/retrait de modèle, un budget inconnu, une construction ou
+pré-vérification de contexte impossible ne lance pas cette alternative.
+Si la demande entière tient, une seule tentative ; si elle a été envoyée
+et rejetée, pas de nouveau rejeu en lots. Si elle ne tient pas avant appel,
+seuls les lots sémantiquement rejetés sont relus ; notes valides et sources
+exactes conservées, arrêt au premier nouvel échec, budget/cap MAX_CHUNKS
+inchangés, synthèse bornée par le même modèle alternatif seulement si
+elle tient. Aucun autre modèle essayé, aucun plan fabriqué si insuffisant.
+Indépendance de la revue ultérieure, protections et règles de coût
+inchangées. Ce digest est un inventaire observé, pas une garantie qu'un
+tag ne pourra jamais changer pendant une génération.
+
+22/22 contrôles ciblés finaux, 257/257 passages voisins D66 (51,28 s sur le
+lot avant dernier garde de construction de contexte), 14/14 D66 directement
+concernés sur source finale. Relecture indépendante favorable. Aucun appel
+IA pour cette correction. Le cadrage partiel `85035a3a` est conservé tel
+quel : une reprise identique aurait répété des échecs. Une nouvelle
+révision justifie une tentative distincte si les ressources gratuites
+restent disponibles. Pas de preuve de compétence réelle du second
+modèle avant cette tentative, pas de qualification opérationnelle annoncée.
