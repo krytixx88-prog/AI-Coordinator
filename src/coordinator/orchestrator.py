@@ -536,6 +536,32 @@ def _serial_file_states(result, files):
     return {'essais': len(ids), 'etats': states} if set(states) == set(files) else None
 
 
+def _compile_paths(argv):
+    """Only plain compilation of literal relative Python sources, never directories or switches."""
+    if (not isinstance(argv, (list, tuple)) or len(argv) < 5
+            or not all(isinstance(w, str) for w in argv) or toolbox.checker_url(argv) != toolbox.BUILT_IN
+            or list(argv[1:4]) != ['-m', 'compileall', '-q']):
+        return None
+    files = list(argv[4:])
+    if len(files) != len(set(files)) or not all(
+            re.fullmatch(r'[\w][\w./ -]*\.py', name)
+            and PurePosixPath(name).as_posix() == name
+            and not PureWindowsPath(name).anchor and '..' not in PurePosixPath(name).parts
+            and not protected(name) for name in files):
+        return None
+    return files
+
+
+def _compile_files(folder, argv):
+    files = _compile_paths(argv)
+    return files if files and all(_test_path(folder, name) for name in files) else None
+
+
+def _compile_interpreter(commands, fallback):
+    return next((a[0] for a in commands if len(a) >= 3 and a[1] == '-m'
+                 and re.fullmatch(r'python[0-9.]*|py', PureWindowsPath(a[0]).stem.lower())), fallback)
+
+
 def _isolated_compileall(argv, box):
     """The catalogue's syntax check must not generate duplicate findings in the project.
 
@@ -543,7 +569,9 @@ def _isolated_compileall(argv, box):
     Other Python commands and existing project artifacts remain untouched.
     """
     expected = ['-m', 'compileall', *toolbox.CHECKERS[toolbox.BUILT_IN][4]]
-    if list(argv[1:]) != expected or toolbox.checker_url(argv) != toolbox.BUILT_IN:
+    standard = list(argv[1:]) == expected and toolbox.checker_url(argv) == toolbox.BUILT_IN
+    scoped = getattr(box, 'copy', None) is not None and _compile_files(box.copy, argv)
+    if not standard and not scoped:
         return argv
     cache = box.own / 'temp' / 'compileall-cache'
     return [argv[0], '-X', 'pycache_prefix=' + str(cache), *argv[1:]]
@@ -2129,7 +2157,12 @@ def _bounded_supplemental_checks(run):
     argv = approved[0].get('argv')
     if not isinstance(argv, list) or len(argv) < 3 or argv[1:3] != ['-m', 'compileall']:
         return False
-    return all(r.get('tool') == 'compileall' and r.get('argv') == argv
+    measured = after[0].get('argv')
+    scoped = _compile_paths(measured)
+    standard = argv[1:] == ['-m', 'compileall', *toolbox.CHECKERS[BUILT_IN][4]]
+    same_scope = (standard and scoped is not None and before[0].get('argv') == measured
+                  and all(r.get('compile_scope') == scoped for r in [*before, *after]))
+    return all(r.get('tool') == 'compileall' and (r.get('argv') == argv or same_scope)
                and r.get('status') == 'passed' and type(r.get('code')) is int
                and r['code'] == 0 and verification_finished(r)
                and not any(r.get(k) for k in ('failed', 'nouveaux', 'instables'))
@@ -2731,7 +2764,115 @@ class Orchestrator:
             if not result.get('tool'):
                 result.update(_stamps(result, run.get('base_sha'), box, False))     # own=False: only the fingerprint
         tools = self._still_authorized(run, tools)
+        tools = self._baseline_syntax(run, folder, commands, tools, results)
         return results + (self._run_catalogue_checks(run, folder, tools, control, watch, box) if tools else [])
+
+    @staticmethod
+    def _generic_syntax(argv, name):
+        return (name == 'compileall' and toolbox.checker_url(argv) == toolbox.BUILT_IN
+                and list(argv[1:]) == ['-m', 'compileall', *toolbox.CHECKERS[toolbox.BUILT_IN][4]])
+
+    @staticmethod
+    def _syntax_argv(folder, commands, argv, paths):
+        targeted = [_compile_interpreter(commands, argv[0]), '-m', 'compileall', '-q', *paths]
+        return targeted if _compile_files(folder, targeted) else None
+
+    def _syntax_scope_agreement(self, run):
+        # Catalogue choice alone is not consent to an integral scan. An explicitly agreed
+        # personal command is left untouched; any explicit integral catalogue request
+        # without that command is suspended, never silently narrowed or launched.
+        choices = (run.get('tools') or {}).get('choices') or []
+        whole = re.compile(r'\b(?:tout le (?:d[ée]p[ôo]t|projet)|ensemble (?:du|des) (?:d[ée]p[ôo]t|projet|fichiers Python)|'
+                           r'int[ée]gralit[ée] du (?:d[ée]p[ôo]t|projet)|compilation (?:globale|int[ée]grale|compl[èe]te))\b', re.I)
+        negation = re.compile(r'\b(?:sans|ne pas|pas de|uniquement|seulement)\b', re.I)
+        requested = any(isinstance(line, str) and line.split('|', 1)[0].strip().lower() == 'compileall'
+                        and '|' in line and whole.search(line) and not negation.search(line) for line in choices)
+        explicit = _provenance(run) == 'personnelle' and any(
+            toolbox.checker_url(argv) == toolbox.BUILT_IN
+            and (list(argv[1:]) == ['-m', 'compileall', '-q', '.'] or self._generic_syntax(argv, 'compileall'))
+            for argv in run.get('commands') or [])
+        if requested and not explicit:
+            raise Suspended('Compilation intégrale demandée dans le catalogue : une commande intégrale explicitement '
+                            'approuvée est nécessaire. Aucun parcours global lancé, aucun périmètre réduit en silence.')
+
+    def _baseline_syntax(self, run, folder, commands, tools, results=()):
+        if not any(self._generic_syntax(argv, name) for argv, name in tools):
+            return tools
+        self._syntax_scope_agreement(run)
+        plan = run.get('plan')
+        if not plan:
+            try:
+                frame = self._framing(run['framing_id'])
+                plan = framed_plan(frame['payload']) if frame['decision'] == 'approved' else None
+            except (KeyError, TypeError, ValueError, AttributeError):
+                plan = None
+        planned = [f for step in (plan or []) if step.get('changes_files') for f in step.get('files', [])]
+        for argv in commands:
+            planned.extend(_compile_files(folder, argv) or [])
+        paths = sorted(set(f for f in planned if isinstance(f, str) and f.endswith('.py')))
+        scoped = []
+        for argv, name in tools:
+            if not self._generic_syntax(argv, name):
+                scoped.append((argv, name))
+                continue
+            existing = [f for f in paths if _test_path(folder, f)]
+            absent = set(paths) - set(existing)
+            if absent:
+                self.runs.event(run['id'], 'Compilation initiale : ' + str(len(absent))
+                                + ' fichier(s) prévu(s) absent(s) ou non lisible(s), aucune preuve initiale pour eux.')
+            targeted = self._syntax_argv(folder, commands, argv, existing)
+            if targeted:
+                if not self._syntax_proved(run, folder, targeted, name, results):
+                    scoped.append((targeted, name))
+                    self.runs.event(run['id'], f'Compilation catalogue initiale limitée aux {len(existing)} fichiers Python prévus et lisibles.')
+            else:
+                self.runs.event(run['id'], 'Compilation initiale non exécutée : aucun fichier Python prévu et lisible. '
+                                'Le résultat sera contrôlé sur les fichiers réellement modifiés, sans parcourir le dépôt.')
+        return scoped
+
+    def _result_syntax(self, run, folder, commands, tools, results):
+        if not any(self._generic_syntax(argv, name) for argv, name in tools):
+            return tools
+        self._syntax_scope_agreement(run)
+        try:
+            changed = self._git(folder, 'diff', '--name-only', '-z', '--no-renames', '--diff-filter=ACMRT',
+                                run['base_sha'], run['head_sha'], '--')
+        except (RuntimeError, OSError, subprocess.SubprocessError):
+            raise Suspended('Compilation ciblée : périmètre des modifications inconnu ; aucun parcours global lancé.') from None
+        if changed and not changed.endswith('\0'):
+            raise Suspended('Compilation ciblée : liste de fichiers illisible ; aucun parcours global lancé.')
+        paths = sorted(set(f for f in changed.split('\0') if f.endswith('.py')))
+        remaining = []
+        for argv, name in tools:
+            if not self._generic_syntax(argv, name):
+                remaining.append((argv, name))
+                continue
+            if not paths:
+                self.runs.event(run['id'], 'Compilation non lancée : aucun fichier Python présent modifié.')
+                continue
+            targeted = self._syntax_argv(folder, commands, argv, paths)
+            if targeted is None:
+                raise Suspended('Compilation ciblée : fichier Python modifié absent, illisible ou lié ; aucun parcours global lancé.')
+            if not self._syntax_proved(run, folder, targeted, name, results):
+                remaining.append((targeted, name))
+                self.runs.event(run['id'], f'Compilation catalogue limitée aux {len(paths)} fichiers Python effectivement modifiés.')
+        return remaining
+
+    def _syntax_proved(self, run, folder, targeted, name, results):
+        paths = _compile_files(folder, targeted)
+        # Exact interpreter and plain literal target set, even if a different argument order was used.
+        for row in results:
+            measured = row.get('argv')
+            compiled = _compile_files(folder, measured)
+            if (not paths or not compiled or measured[0] != targeted[0] or set(compiled) != set(paths)
+                    or row.get('status') != 'passed' or type(row.get('code')) is not int or row['code'] != 0
+                    or not verification_finished(row) or any(row.get(k) for k in ('failed', 'nouveaux', 'instables'))):
+                continue
+            row.update(tool=name, compile_scope=compiled)
+            self.runs.event(run['id'], f'Compilation catalogue déjà mesurée sur les {len(paths)} fichiers concernés : non relancée.')
+            return True
+        return False
+
 
     def _watch(self, step_id):
         """Record what a step really does, at most once a second, from any thread."""
@@ -3847,7 +3988,11 @@ class Orchestrator:
         options = {}
         if getattr(self, "catalogue_decisions", None) is not None:
             options['guard'] = lambda argv, name: self._still_authorized(run, [(argv, name)])
-        return run_commands(folder, tools, control.event, watch, box=box, **options)
+        results = run_commands(folder, tools, control.event, watch, box=box, **options)
+        for result in results:
+            if result.get('tool') == 'compileall' and (paths := _compile_files(folder, result.get('argv'))):
+                result['compile_scope'] = paths
+        return results
 
     def _alerts(self, run):
         """Facts a reviewer must look at, measured from the difference itself."""
@@ -4201,9 +4346,11 @@ class Orchestrator:
         files = self._git(folder, 'diff', '--name-only', run['base_sha'], run['head_sha']).splitlines()
         by_name = {check['name']: check for check in self._checks(run)}
         tools = self._still_authorized(run, tools)
-        useful = [t for t in tools if any(f.endswith(by_name[t[1]].get('only', '')) for f in files)]
+        useful = [t for t in tools if self._generic_syntax(*t)
+                  or any(f.endswith(by_name[t[1]].get('only', '')) for f in files)]
         for argv, name in (t for t in tools if t not in useful):
             self.runs.event(run['id'], f'{name} non lancé : aucun fichier concerné n’a été modifié.')
+        useful = self._result_syntax(run, folder, commands, useful, results)
         return results + (self._run_catalogue_checks(run, folder, useful, control, watch, box) if useful else [])
 
     def _kept(self, run, folder, argv, box):
