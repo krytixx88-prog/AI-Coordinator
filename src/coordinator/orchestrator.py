@@ -5464,7 +5464,8 @@ class Orchestrator:
         makers = [s for s in steps if s['kind'] in ('development', 'correction') and s['agent']]
         builders = {agent for s in makers for agent, _, _ in written_by(s)} - {''}
         # Whoever checks is a level above whoever wrote, up to the most advanced.
-        level = review_level(run, makers)
+        # An explicitly requested deeper review must match its advanced preflight.
+        level = ADVANCED if other else review_level(run, makers)
         voeu = self._voeu(run)[0]
         if (level == STANDARD and light_review(run, makers) and self.pool.select(level=level, gratuit=voeu, strict_level=True) is None
                 and (voeu == 'exigence' or not self.pool.eligible(level=level, gratuit=voeu, strict_level=True))):
@@ -6433,11 +6434,14 @@ class Orchestrator:
                 and self.pool.status(a.id).state == 'quota' and self.pool.status(a.id).reset_at]
         return min(((a, at) for at, a in back), key=lambda pair: pair[1], default=None)
 
-    def deepen(self, run_id, control=None):
+    def deepen(self, run_id, control=None, *, guard=None):
         """Optional second reading of a delivered result, by somebody else, through the same final control."""
         control = control or Control()
         with self.runs.lock(run_id):
             run = self.runs.run(run_id)
+            # Revalidate a scheduled/user-pinned authorization on the locked revision.
+            if guard is not None:
+                guard(run)
             if run['state'] != 'delivered' or run['head_sha'] == run['base_sha']:
                 raise ValueError('Seul un résultat livré peut être contrôlé de nouveau.')
             ready, why = self.independent(run_id)

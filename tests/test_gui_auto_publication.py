@@ -263,10 +263,20 @@ def test_controle_deja_autorise_ne_change_pas_la_mission_affichee(mission, other
     case, service, view, run, _ = mission
     view.ouvrir(other_mission["id"])
     view.deep_text.setText("Message de la seconde fiche")
-    with patch.object(service, "run_control", return_value=True) as control:
-        view.controler(run["id"])
-        case.attendre(lambda: not view._deep_runner.busy())
+    from types import SimpleNamespace
+    # The fixture normally has an adequate review; exercise a mission that needs one.
+    service.runs.update_run(run["id"], review={**run["review"], "independent": False})
+    service.plan_control(run["id"], 1.0)
+    with patch.object(service.pool, "eligible", return_value=[]), \
+            patch.object(service.engine, "independent", return_value=([SimpleNamespace(label="autre")], "")):
+        ticket = service.control_due()
+    assert ticket.run_id == run["id"]
+    with patch.object(service, "run_control", return_value=True) as control, \
+            patch.object(service, "each_minute", return_value=([], ticket, [])):
+        case.win._resume_due()
+        case.attendre(lambda: control.called and not view._deep_runner.busy())
     assert control.call_count == 1 and control.call_args.args[0] == run["id"]
+    assert control.call_args.kwargs["scheduled"] == ticket
     assert view._run_id == other_mission["id"]
     assert view.deep_text.text() == "Message de la seconde fiche"
 

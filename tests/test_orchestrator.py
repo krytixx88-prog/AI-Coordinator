@@ -1654,3 +1654,40 @@ def test_new_test_is_replayed_on_base_before_review_in_separate_enclosures(world
         out.write('\n# Subsequent change invalidates this exact proof.\n')
     sh(world.root, 'add', '--', 'calc.py'); sh(world.root, 'commit', '-m', 'new source revision')
     assert not orchestrator._prior_fixes(world.root, world.root, ['calc.py'])
+
+
+def test_deepen_uses_advanced_even_when_ordinary_control_is_standard(world, monkeypatch):
+    dev, other = Scripted('dev', build=good), Scripted('autre')
+    other.state = AgentStatus('unavailable', 'plus tard')
+    chain, run_id = world(dev, other)
+    assert chain.execute(run_id) == 'delivered'
+    other.state = AgentStatus('ready', 'ok')
+    chain.pool._cache.clear()
+    monkeypatch.setattr(orchestrator, 'review_level', lambda *args: orchestrator.STANDARD)
+    levels = []
+    ask = chain._ask
+    def track(*args, **kwargs):
+        levels.append(kwargs.get('level'))
+        return ask(*args, **kwargs)
+    monkeypatch.setattr(chain, '_ask', track)
+    assert chain.deepen(run_id)
+    assert levels == [orchestrator.ADVANCED]
+    assert world.runs.run(run_id)['review']['independent']
+
+
+def test_deepen_checks_guard_before_any_provider_or_workspace_action(world, monkeypatch):
+    chain, run_id = world(Scripted('dev', build=good), Scripted('autre'))
+    assert chain.execute(run_id) == 'delivered'
+    before = world.runs.run(run_id)
+    seen = []
+    def revoked(run):
+        seen.append(run['head_sha'])
+        raise ValueError('Accord retiré')
+    def forbidden(*args, **kwargs):
+        pytest.fail('Aucune action avant le garde')
+    monkeypatch.setattr(chain, 'independent', forbidden)
+    monkeypatch.setattr(chain, '_git', forbidden)
+    with pytest.raises(ValueError, match='Accord retiré'):
+        chain.deepen(run_id, guard=revoked)
+    assert seen == [before['head_sha']]
+    assert world.runs.run(run_id) == before

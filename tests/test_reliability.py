@@ -1107,9 +1107,9 @@ def test_a_background_failure_never_keeps_a_planned_control_from_starting(world)
     desk.watch_due = lambda: (_ for _ in ()).throw(OSError('disque'))       # neither the weekly watch nor the reports work
     (world.tmp / 'donnees' / 'missions.db').write_text('abîmée', encoding='utf-8')
     resumed, control, problems = desk.each_minute()
-    assert (resumed, control) == ([], run_id) and len(problems) == 2
+    assert (resumed, control.run_id) == ([], run_id) and len(problems) == 2
     desk.resume_due = lambda: (_ for _ in ()).throw(RuntimeError('mission illisible'))
-    assert desk.each_minute()[:2] == ([], run_id)
+    assert desk.each_minute()[:2] == ([], control)
 
 
 @pytest.mark.parametrize('fails, expected, calls', [

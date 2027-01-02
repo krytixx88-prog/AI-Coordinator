@@ -476,7 +476,7 @@ class MainWindow(QMainWindow):
         def done(found: object) -> None:
             resumed, control, problems = found
             if control:
-                self.missions_view.controler(control)
+                self.missions_view.controler(control.run_id, scheduled=control)
             if resumed:
                 self.missions_view.recharger()
                 self.statusBar().showMessage("Agent de nouveau disponible : mission reprise.")

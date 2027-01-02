@@ -1264,7 +1264,7 @@ class MissionsView(QWidget):
                     "Prévoir le contrôle", f"{offer[0]} redevient disponible {_quand(offer[1])}. Lui faire relire ce résultat à ce moment-là, "
                     "tout seul, si AI Coordinator est ouvert ? Une autre IA autorisée et assez compétente le fera si elle se libère avant. Cela utilise un appel de son forfait, sans dépense en plus."):
                 if self._still_current(context, notify=True) and self._can_change_mission(run_id):
-                    service.plan_control(run_id, offer[1] + 60)
+                    service.plan_control(run_id, offer[1] + 60, expected_head=context[4])
             elif not offer:
                 QMessageBox.information(self, "Approfondir le contrôle", why)
             self.recharger()
@@ -1275,15 +1275,23 @@ class MissionsView(QWidget):
             self._tick()
             return
         if self._still_current(context, notify=True):
-            self.controler(run_id)
+            self.controler(run_id, expected_head=context[4])
 
-    def controler(self, run_id: str) -> None:
+    def controler(self, run_id: str, *, scheduled=None, expected_head=None) -> None:
         """Relecture par une autre IA, déjà autorisée par l'utilisateur, maintenant ou au retour d'un forfait."""
         from orchestrator import Control
 
-        if self._deep_runner.busy() or not self._can_change_mission(run_id):
+        if self._deep_runner.busy():
             return
         service = self._vm.coordination
+        if scheduled is not None:
+            try:
+                self._vm.require_run_lifecycle(run_id)
+            except (ValueError, RuntimeError):
+                service.cancel_scheduled_control(scheduled)
+                return
+        elif not self._can_change_mission(run_id):
+            return
 
         scope = self._selection_scope(run_id)
         # A previously approved scheduled control can run in the background.
@@ -1291,7 +1299,7 @@ class MissionsView(QWidget):
         if scope is not None:
             self.deep_text.setText("Une autre IA relit le résultat livré.")
         control = self._deep_control = Control()
-        self._deep_runner.start(lambda: service.run_control(run_id, control),
+        self._deep_runner.start(lambda: service.run_control(run_id, control, scheduled=scheduled, expected_head=expected_head),
                                 lambda accepted: self._finish_deep(scope, "Relu par une autre IA : résultat approuvé." if accepted
                                          else "Un défaut a été trouvé : le détail est dans le résultat du contr\u00f4le."),
                                 lambda message: self._finish_deep(scope, message))

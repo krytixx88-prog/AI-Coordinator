@@ -74,16 +74,20 @@ def test_a_planned_control_survives_a_closure_during_it(tmp_path, cut):
     def service():
         return CoordinationService(Store(tmp_path / 'c.db'), tmp_path / 'donnees', [Scripted('a')], tmp_path / 'cat.db')
     desk = service()
+    run = {'state': 'delivered', 'review': None, 'head_sha': 'a' * 40, 'base_sha': 'b' * 40, 'project_id': 'p'}
+    desk.runs.run = lambda _: run
     desk.plan_control('m', 1.0)
 
-    def vanish(*_):
+    def vanish(*_, guard):
+        guard(run)
         raise cut
     desk.engine.deepen = vanish
     with pytest.raises(cut):
         desk.run_control('m')
     again = service()                            # opened again
+    again.runs.run = lambda _: run
     assert again.planned_control('m') and again._read('controles-prevus.json')['m']['essais'] == 1
-    again.engine.deepen = lambda *_: True
+    again.engine.deepen = lambda *_, guard: guard(run) or True
     assert again.run_control('m') and again.planned_control('m') is None
 
 
@@ -92,7 +96,7 @@ def test_a_control_cut_every_time_stops_after_its_attempts(tmp_path, monkeypatch
     from coordinator import Store
     from test_orchestrator import Scripted
     desk = CoordinationService(Store(tmp_path / 'c.db'), tmp_path / 'donnees', [Scripted('a')], tmp_path / 'cat.db')
-    monkeypatch.setattr(desk.runs, 'run', lambda _id: {'state': 'delivered', 'review': None})
+    monkeypatch.setattr(desk.runs, 'run', lambda _id: {'state': 'delivered', 'review': None, 'head_sha': 'a' * 40, 'base_sha': 'b' * 40, 'project_id': 'p'})
     said = []
     monkeypatch.setattr(desk.runs, 'event', lambda _id, message: said.append(message))
     desk.plan_control('m', 1.0, desk.MAX_CONTROLES)

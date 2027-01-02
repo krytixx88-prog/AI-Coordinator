@@ -289,10 +289,11 @@ def test_a_control_agreed_beforehand_starts_when_the_plan_comes_back(world):
     chain.pool._cache.clear()
     desk.plan_control(run_id, back + 9000)
     desk._revus[run_id] = back
-    assert desk.control_due(back + 10) is None and desk.control_due(back + desk.REVOIR_S) == run_id
+    assert desk.control_due(back + 10) is None and desk.control_due(back + desk.REVOIR_S).run_id == run_id
     desk.plan_control(run_id, back + 60)
-    assert desk.control_due(back + 61) == run_id
-    assert desk.run_control(run_id) and desk.planned_control(run_id) is None
+    ticket = desk.control_due(back + 61)
+    assert ticket.run_id == run_id
+    assert desk.run_control(run_id, scheduled=ticket) and desk.planned_control(run_id) is None
     assert world.runs.run(run_id)['review']['independent'] and desk.control_due(back + 9999) is None
 
 

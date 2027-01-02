@@ -13,10 +13,19 @@ import sqlite3
 import subprocess
 import threading
 import time
+from typing import NamedTuple
+from uuid import uuid4
 
 
 from .coordination_reports import CoordinationReportsMixin
 from .objectifs import ObjectifsMixin
+
+
+class ScheduledControl(NamedTuple):
+    run_id: str
+    agreement: str
+    attempts: int
+    at: float
 
 
 class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
@@ -2761,7 +2770,7 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
         self.runs.update_run(run_id, auto_resume=int(enabled),
                              **({} if enabled else {"resume_at": None}))
 
-    def each_minute(self) -> tuple[list[str], str | None, list[str]]:
+    def each_minute(self) -> tuple[list[str], ScheduledControl | None, list[str]]:
         """Travail de fond : (missions reprises, contrôle à lancer, problèmes). L'échec d'une tâche n'arrête pas les autres."""
         import telemetrie
 
@@ -2919,64 +2928,136 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
         return ("\n\nAttention : le contrôle n'est pas indépendant, une IA a relu son propre travail."
                 + (f" {ready[0].label} peut la relire maintenant : « Approfondir le contrôle »." if ready else ""))
 
-    def plan_control(self, run_id: str, at: float | None, tries: int = 0) -> None:
-        """Accord de l'utilisateur pour un seul contrôle abouti, ou son retrait (``at`` à None)."""
-        self._save("controles-prevus.json", run_id, {"at": at, "essais": tries} if at else None)
+    _CONTROL_FILE = "controles-prevus.json"
+
+    @staticmethod
+    def _control_matches(run, plan) -> bool:
+        from orchestrator import advanced_independent_review
+        return bool(run and isinstance(plan, dict) and isinstance(plan.get("accord"), str) and plan["accord"]
+                    and plan.get("head") and plan.get("projet") and type(plan.get("essais")) is int
+                    and plan["essais"] >= 0 and plan.get("projet") == run.get("project_id")
+                    and plan["head"] == run.get("head_sha") and run["state"] == "delivered"
+                    and run["head_sha"] != run.get("base_sha") and not advanced_independent_review(run["review"]))
+
+    def plan_control(self, run_id: str, at: float | None, tries: int = 0, *, expected_head=None) -> None:
+        """Accord explicite pour une seule relecture de cette révision, ou retrait."""
+        with self._accord_lock:
+            if not at:
+                self._save(self._CONTROL_FILE, run_id, None)
+                return
+            run = self.runs.run(run_id)
+            plan = {"at": at, "essais": tries, "head": run.get("head_sha"),
+                    "projet": run.get("project_id"), "accord": uuid4().hex}
+            if (expected_head is not None and expected_head != plan["head"]) or not self._control_matches(run, plan):
+                raise ValueError("Ce résultat ne peut plus être contrôlé sur cet accord.")
+            self._save(self._CONTROL_FILE, run_id, plan)
 
     def planned_control(self, run_id: str) -> float | None:
-        return (self._read("controles-prevus.json").get(run_id) or {}).get("at")
+        plan = self._read(self._CONTROL_FILE).get(run_id)
+        if not isinstance(plan, dict) or not plan.get("accord"):
+            return None  # Ancien format sans révision : renouveler explicitement l'accord.
+        try:
+            run = self.runs.run(run_id)
+        except (KeyError, ValueError):
+            return None
+        return plan.get("at") if self._control_matches(run, plan) else None
 
-    def control_due(self, now: float | None = None) -> str | None:
-        """Une mission livrée dont le contrôle demandé peut enfin être fait par une autre IA."""
+    def _replace_control(self, run_id, old, new) -> bool:
+        """Ne jamais ressusciter un accord retiré, ni écraser un nouvel accord."""
+        with self._accord_lock:
+            if self._read(self._CONTROL_FILE).get(run_id) != old:
+                return False
+            self._save(self._CONTROL_FILE, run_id, new)
+            return True
+
+    def cancel_scheduled_control(self, ticket: ScheduledControl) -> None:
+        with self._accord_lock:
+            plan = self._read(self._CONTROL_FILE).get(ticket.run_id)
+            if isinstance(plan, dict) and plan.get("accord") == ticket.agreement:
+                self._save(self._CONTROL_FILE, ticket.run_id, None)
+
+    def control_due(self, now: float | None = None) -> ScheduledControl | None:
+        """Rend le ticket de l'accord lu, jamais une autorisation de le renouveler."""
         from agents import ADVANCED
-
         now = now if now is not None else time.time()
-        for run_id, plan in self._read("controles-prevus.json").items():
-            if not plan or plan["at"] > now and now - self._revus.get(run_id, 0) < self.REVOIR_S:
+        for run_id, plan in self._read(self._CONTROL_FILE).items():
+            if not plan:
                 continue
             try:
                 run = self.runs.run(run_id)
             except (KeyError, ValueError):
                 run = None
-            from orchestrator import advanced_independent_review
-            if run is None or run["state"] != "delivered" or advanced_independent_review(run["review"]):
-                self.plan_control(run_id, None)
+            if not self._control_matches(run, plan):
+                if self._replace_control(run_id, plan, None) and run and run["state"] == "delivered":
+                    from orchestrator import advanced_independent_review
+                    if not advanced_independent_review(run["review"]):
+                        self.runs.event(run_id, "Contrôle programmé retiré : accord ancien ou résultat modifié. "
+                                                "Un nouvel accord est nécessaire.")
                 continue
-            if plan["essais"] >= self.MAX_CONTROLES:   # coupé à chaque fois : on n'insiste pas en silence
-                self.plan_control(run_id, None)
-                self.runs.event(run_id, "Contrôle indépendant interrompu à chaque essai : il n'est plus programmé. "
-                                        "Le contrôle précédent reste valable.")
+            if plan["essais"] >= self.MAX_CONTROLES:
+                if self._replace_control(run_id, plan, None):
+                    self.runs.event(run_id, "Contrôle indépendant interrompu à chaque essai : il n'est plus programmé. "
+                                            "Le contrôle précédent reste valable.")
                 continue
-            if plan["at"] > now:   # en attendant, une autre IA a pu se libérer
+            if plan["at"] > now:
+                if now - self._revus.get(run_id, 0) < self.REVOIR_S:
+                    continue
                 self._revus[run_id] = now
                 self._relire_autres(now)
-                if self.engine.independent(run_id)[0]:
-                    return run_id
-                continue
-            for agent in self.pool.eligible(level=ADVANCED):
-                self.pool.status(agent.id, refresh=True)
+            else:
+                for agent in self.pool.eligible(level=ADVANCED):
+                    self.pool.status(agent.id, refresh=True)
             if self.engine.independent(run_id)[0]:
-                return run_id
-            later = self.control_offer(run_id)
-            self.plan_control(run_id, later[1] + 60 if later else now + 3600, plan["essais"])
+                return ScheduledControl(run_id, plan["accord"], plan["essais"], plan["at"])
+            if plan["at"] <= now:
+                later = self.control_offer(run_id)
+                self._replace_control(run_id, plan, {**plan, "at": later[1] + 60 if later else now + 3600})
         return None
 
-    def run_control(self, run_id: str, control=None) -> bool:
-        """Fait le contrôle demandé ; coupé par un quota, il attend le prochain retour, trois fois au plus."""
-        tries = (self._read("controles-prevus.json").get(run_id) or {}).get("essais", 0) + 1
-        self.plan_control(run_id, time.time(), tries)   # gardé pendant l'essai : une fermeture ne l'oublie pas
+    def run_control(self, run_id: str, control=None, *, scheduled: ScheduledControl | None = None, expected_head=None) -> bool:
+        """Déclenchement manuel explicite ou ticket programmé ; trois essais maximum par accord."""
+        attempt = None
+
+        def claim(run):
+            nonlocal attempt
+            # Appelé sous le verrou du moteur, avant de lire/contacter une IA.
+            with self._accord_lock:
+                plan = self._read(self._CONTROL_FILE).get(run_id)
+                if scheduled is not None:
+                    if (scheduled.run_id != run_id or not self._control_matches(run, plan)
+                            or plan["accord"] != scheduled.agreement or plan["essais"] != scheduled.attempts
+                            or plan["at"] != scheduled.at or plan["essais"] >= self.MAX_CONTROLES):
+                        raise ValueError("Accord de contrôle retiré, périmé ou terminé : aucun contrôle lancé.")
+                else:
+                    if expected_head is not None and expected_head != run.get("head_sha"):
+                        raise ValueError("Version changée : aucun contrôle lancé.")
+                    # Un clic confirme un contrôle ; il peut reprendre un accord valide qui attend.
+                    if not self._control_matches(run, plan) or plan["essais"] >= self.MAX_CONTROLES:
+                        plan = {"head": run.get("head_sha"), "projet": run.get("project_id"),
+                                "accord": uuid4().hex, "essais": 0}
+                        if not self._control_matches(run, plan):
+                            raise ValueError("Ce résultat ne peut plus être contrôlé.")
+                if control is not None and control.event.is_set():
+                    raise ValueError("Contrôle arrêté : aucun contrôle lancé.")
+                # Une fermeture inattendue conserve le compteur et l'accord exact.
+                claimed = {**plan, "at": time.time(), "essais": plan["essais"] + 1}
+                self._save(self._CONTROL_FILE, run_id, claimed)
+                attempt = claimed
+
         try:
-            done = self.engine.deepen(run_id, control)
+            done = self.engine.deepen(run_id, control, guard=claim)
         except ValueError:
-            later, stopped = self.control_offer(run_id), control is not None and control.event.is_set()
-            # Une limite sans heure annoncée n'annule pas l'accord : 2 h, puis 4 h plus tard.
-            at = later[1] + 60 if later else None if stopped else time.time() + 3600 * 2 ** tries
-            self.plan_control(run_id, at if tries < self.MAX_CONTROLES else None, tries)
-            if tries >= self.MAX_CONTROLES:
-                self.runs.event(run_id, f"Contrôle indépendant non abouti après {tries} essais : il n'est plus programmé. "
-                                        "Le contrôle précédent reste valable.")
+            if attempt is not None and self._read(self._CONTROL_FILE).get(run_id) == attempt:
+                tries = attempt["essais"]
+                stopped = control is not None and control.event.is_set()
+                later = self.control_offer(run_id) if not stopped and tries < self.MAX_CONTROLES else None
+                at = (later[1] + 60 if later else time.time() + 3600 * 2 ** tries) if not stopped and tries < self.MAX_CONTROLES else None
+                if self._replace_control(run_id, attempt, {**attempt, "at": at} if at else None) and tries >= self.MAX_CONTROLES:
+                    self.runs.event(run_id, f"Contrôle indépendant non abouti après {tries} essais : il n'est plus programmé. "
+                                            "Le contrôle précédent reste valable.")
             raise
-        self.plan_control(run_id, None)
+        if attempt is not None:
+            self._replace_control(run_id, attempt, None)
         return done
 
     def suspend(self, run_id: str) -> None:
