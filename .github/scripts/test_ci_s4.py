@@ -121,6 +121,35 @@ class PlanTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             plan_ci_groups.build_plan(REPO_ROOT, test_files_raw=' '.join(all_files), split_targeted=True)
 
+    def test_real_S4_selector_without_site_packages(self):
+        # A fresh isolated interpreter reproduces the Linux planner's dependency boundary.
+        # No GUI, AI agents, MXC or executor may be needed just to analyse impact.
+        script = '''
+import json, sys
+from pathlib import Path
+sys.path.insert(0, str(Path(sys.argv[1]) / '.github' / 'scripts'))
+import plan_ci_groups
+choice = plan_ci_groups.select_automatic(Path(sys.argv[1]), ['tests/test_groupes.py'])
+print(json.dumps(choice))
+assert not {'orchestrator', 'agents', 'mxc', 'PySide6'} & set(sys.modules)
+'''
+        done = subprocess.run([sys.executable, '-I', '-S', '-c', script, str(REPO_ROOT)],
+                              capture_output=True, text=True, timeout=30)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        choice = json.loads(done.stdout)
+        self.assertIn('tests/test_groupes.py', choice['files'])
+        self.assertNotEqual(choice['status'], 'non_qualifie')
+        self.assertLess(len(choice['files']), choice['available_count'])
+
+    def test_automatic_import_failure_reports_only_safe_module_name(self):
+        def absent(*args):
+            raise ImportError('secret not for public logs', name='selection_s4')
+        choice = plan_ci_groups.select_automatic(REPO_ROOT, ['tests/test_groupes.py'], selector=absent)
+        self.assertEqual(choice['status'], 'non_qualifie')
+        self.assertEqual(choice['files'], [])
+        self.assertIn('selection_s4', choice['reason'])
+        self.assertNotIn('secret', choice['reason'])
+
     def test_automatic_selection_uses_one_S4_decision_and_only_impacted_files(self):
         seen = []
         selected = ['tests/test_framing.py', 'tests/test_mxc.py', 'tests/test_gui_v0_3.py']

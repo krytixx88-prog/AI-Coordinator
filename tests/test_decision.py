@@ -1539,8 +1539,9 @@ def test_launcher_compares_real_git_trees_before_reusing_a_selection(tmp_path, m
     del engine._git  # use Git in the private repository
     run.update(head_sha=sh(root, 'rev-parse', 'HEAD'), base_sha=base)
     scans = []
-    read = orchestrator._read_project
-    monkeypatch.setattr(orchestrator, '_read_project', lambda *args: scans.append(1) or read(*args))
+    import selection_s4
+    read = selection_s4._read_project
+    monkeypatch.setattr(selection_s4, '_read_project', lambda *args: scans.append(1) or read(*args))
     engine._start_selection(run, PREVISION, root)
     assert run['tools']['selection']['portee'] != 'entiere'
     assert len(scans) == 1  # forecast only, an empty Git diff needs no second scan

@@ -27,6 +27,8 @@
 
 ## Derniers résultats acquis — pas le verdict de la fusion
 
+- S4 CI ciblee : import Windows du selecteur reproduit sur vrai Linux, isole dans module partage sans changer algorithme. 76 contrats Linux, 141 controles cibles Windows verts. Pas de suite globale ; selection de 1/139 en 1,98 s. Voir VALIDATION_V1.
+
 - S4 CI : workflow cible auto distinct, reutilise choix S4 et refuse scope entier/vide/non etabli ; suite globale sous decision manuelle uniquement. 74 contrats CI, 90 tests du relais + 2 gardes verts. Mesure vraie selection 46/139 fichiers en 3,976 s ; portee globale non qualifiee, pas de nouveau run durant le lot. Voir VALIDATION_V1.
 
 - Premiere mission reelle FICSIT integree sur copie `fcb1ec76` : auteur DeepSeek Free, Codex controle independant niveau 2 puis ticket automatique niveau 3, 3/3 et aucune reserve moteur, 42 tests cibles, 1 717 collectes, 0 EUR rapporte. Copie `0406046c`, Structure 15 chantiers conserves et integration reconnue apres reouverture. Cadrage reel reutilise ; G5 reste 0/2. Faux blocage visuel de collecte reproduit puis corrige ; synthese verte, preuve Structure reetablie, 32 controles cibles verts sans refaire la mission. Voir VALIDATION_V1.

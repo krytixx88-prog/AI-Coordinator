@@ -409,14 +409,14 @@ def changed_paths(repo_root: Path, base: str, head: str) -> list[str] | None:
 
 
 def _s4_selector(root, changed):
-    # The application's sole selector. Do not copy its graph or infer scope from naming heuristics.
-    src = str(Path(root) / 'src')
-    if src not in sys.path:
-        sys.path.insert(0, src)
-    from ai_coordinator_paths import activate
-    activate(root)
-    from orchestrator import choisir_tests
-    return choisir_tests(root, changed)
+    # Shared plain-stdlib selector; no coordinator, AI agents, UI or Windows runtime imports.
+    path = str(Path(root).resolve() / 'src' / 'coordinator')
+    sys.path.insert(0, path)
+    try:
+        from selection_s4 import choisir_tests
+        return choisir_tests(root, changed)
+    finally:
+        sys.path.remove(path)
 
 
 def select_automatic(repo_root, changed, selector=None):
@@ -432,7 +432,10 @@ def select_automatic(repo_root, changed, selector=None):
         verdict = (selector or _s4_selector)(repo_root, changed)
     except (OSError, RuntimeError, TypeError, ValueError, ImportError, AttributeError) as exc:
         # Even if the selector cannot load, never fall back to a global plan.
-        return result([], 'non_qualifie', 'Selection S4 indisponible: ' + type(exc).__name__)
+        module = getattr(exc, 'name', None) if isinstance(exc, ImportError) else None
+        # The module identifier is diagnostic evidence; arbitrary messages/paths may contain secrets.
+        detail = ' (' + module + ')' if isinstance(module, str) and re.fullmatch(r'[A-Za-z_][A-Za-z0-9_.]{0,100}', module) else ''
+        return result([], 'non_qualifie', 'Selection S4 indisponible: ' + type(exc).__name__ + detail)
     if (not isinstance(verdict, dict) or verdict.get('portee') not in ('liees','elargie','entiere')
             or not isinstance(verdict.get('tests'), list) or not all(isinstance(t, str) for t in verdict['tests'])
             or len(verdict['tests']) != len(set(verdict['tests'])) or not isinstance(verdict.get('raison'), str)):
