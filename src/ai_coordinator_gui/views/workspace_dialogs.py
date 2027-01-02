@@ -63,10 +63,17 @@ def _tree(headers: list[str], widths: list[int]) -> QTreeWidget:
 class _TaskDialog(QDialog):
     """Fenêtre dont les lectures longues ne bloquent pas l'interface."""
 
-    def __init__(self, parent=None) -> None:
+    def __init__(self, parent=None, *, scope_valid=None) -> None:
         super().__init__(parent)
         self._runner = TaskRunner(self)
         self.status = _label()
+        self._scope_valid = scope_valid
+
+    def _context_ok(self) -> bool:
+        if self._scope_valid is None or self._scope_valid():
+            return True
+        self.status.setText("Le projet a changé. Aucune nouvelle action lancée. Fermez puis rouvrez l'outil pour le projet voulu.")
+        return False
 
     def _run(self, activity: str, work, done) -> None:
         def failed(message: str) -> None:
@@ -95,8 +102,8 @@ class _TaskDialog(QDialog):
 class PCDiagnosticDialog(_TaskDialog):
     """PC Optimizer, read-only and private. Never create a mission or send the report to an AI."""
 
-    def __init__(self, scope: str, project_name: str = "", project_root: str = "", parent=None):
-        super().__init__(parent)
+    def __init__(self, scope: str, project_name: str = "", project_root: str = "", parent=None, *, scope_valid=None):
+        super().__init__(parent, scope_valid=scope_valid)
         self._scope, self._report = scope, None
         self._folder = Path(project_root) if project_root and (Path(project_root) / "pcoptimizer").is_dir() else None
         self.setWindowTitle("Diagnostic PC · PC Optimizer")
@@ -155,8 +162,10 @@ class PCDiagnosticDialog(_TaskDialog):
 
     def _choose(self):
         from pc_diagnostic import qualified_package
+        if not self._context_ok():
+            return
         folder = QFileDialog.getExistingDirectory(self, "Dossier du PC Optimizer qualifié", str(self._folder or Path.home()))
-        if not folder:
+        if not folder or not self._context_ok():
             return
         self._folder = None
         try:
@@ -169,25 +178,34 @@ class PCDiagnosticDialog(_TaskDialog):
 
     def _launch(self):
         from pc_diagnostic import qualified_package, run_diagnostic
+        if not self._context_ok():
+            return
         if self._folder is None:
             self._choose()
-        if self._folder is None:
+        if self._folder is None or not self._context_ok():
             return
+        folder, scope = self._folder, self._scope
         try:
-            qualified_package(self._folder)
+            qualified_package(folder)
         except (OSError, ValueError):
             self.status.setText("Version de l'outil non qualifiée ou modifiée. Aucun diagnostic lancé.")
             return
         if QMessageBox.question(self, "Diagnostic du PC entier", "Lancer PC Optimizer en lecture seule sur ce PC ? "
                                 "Les mesures locales peuvent contenir des informations sensibles ; elles ne seront ni envoyées ni intégrées à Git. "
-                                "Aucun nettoyage ni changement système.") != QMessageBox.StandardButton.Yes:
+                                "Aucun nettoyage ni changement système.",
+                                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                                QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+            return
+        if not self._context_ok():
+            return
+        if self._folder != folder or self._scope != scope:
+            self.status.setText("Dossier ou portée modifiée pendant la confirmation. Aucun diagnostic lancé.")
             return
         self._report = None
         self.summary.setText("Diagnostic en cours · aucun résultat frais pour le moment.")
         self.findings.clear()
         self.domains.clear()
         self.blocked.clear()
-        folder, scope = self._folder, self._scope
         self._run("Mesures locales en cours ; cela peut prendre plusieurs minutes.",
                   lambda: run_diagnostic(folder, scope), lambda report: self._show_report(report, fresh=True))
 
@@ -221,8 +239,8 @@ class PCDiagnosticDialog(_TaskDialog):
 class InspectionDialog(_TaskDialog):
     """Résultat d'un outil en lecture seule. Pas de cadrage ni de mission.
     L'inventaire est local ; l'analyse bornée suivante réutilise le banc d'audit."""
-    def __init__(self, service, project_id, root, project_name, action_id, politique=None, parent=None):
-        super().__init__(parent)
+    def __init__(self, service, project_id, root, project_name, action_id, politique=None, parent=None, *, scope_valid=None):
+        super().__init__(parent, scope_valid=scope_valid)
         from workspace import ACTIONS
         from ..workers import StoppableTaskController
         action = next(a for a in ACTIONS if a.id == action_id)
@@ -233,7 +251,7 @@ class InspectionDialog(_TaskDialog):
         self.resize(820, 650)
         layout = QVBoxLayout(self)
         layout.addWidget(_label(action.label, "pageTitle"))
-        layout.addWidget(_label(f"Projet actif · {project_name} · lecture seule", "subtitle"))
+        layout.addWidget(_label(f"Projet · {project_name} · lecture seule", "subtitle"))
         descriptions = {
             "audit": "Acquis, périmètre couvert, risques et lacunes.",
             "code": "Fichiers prioritaires, défauts proposés et preuves.",
@@ -251,7 +269,8 @@ class InspectionDialog(_TaskDialog):
         layout.addWidget(scroll, 1)
         layout.addLayout(beside(self.status, self._runner), 0)
         row = QHBoxLayout()
-        self.analyser = QPushButton("Analyser les sources")
+        self.analyser = QPushButton("Analyser les sources (IA si nécessaire)")
+        self.analyser.setToolTip("L'analyse réutilise les preuves disponibles et peut solliciter une IA autorisée selon la politique choisie.")
         self.analyser.setObjectName("PrimaryButton")
         self.analyser.setVisible(action_id != "depot")
         self.analyser.clicked.connect(lambda: self._lire(True))
@@ -279,6 +298,8 @@ class InspectionDialog(_TaskDialog):
         super().done(result)
 
     def _lire(self, analyse=False):
+        if not self._context_ok():
+            return
         event = self._stop.reset()
         self._run("Analyse des sources (lecture seule)…" if analyse else "Lecture locale des faits…",
                   lambda: self._service.lancer_action_directe(
@@ -310,7 +331,8 @@ class InspectionDialog(_TaskDialog):
                 for c in findings:
                     self.result.addWidget(_label(sans_balises(redact_secrets(c["texte"])), "subtitle"))
                     self.result.addWidget(_label("Sources : " + " ; ".join(c["sources"])))
-            self.analyser.setText("Continuer l'analyse" if detail["status"] != "complete" else "Relire les résultats")
+            self.analyser.setText("Continuer l'analyse (IA si nécessaire)" if detail["status"] != "complete"
+                                  else "Actualiser l'analyse (IA si nécessaire)")
         self.result.addStretch()
         self.status.setText(data.get("limite", "Résultat disponible."))
 
@@ -318,14 +340,15 @@ class InspectionDialog(_TaskDialog):
 class CleanupDialog(_TaskDialog):
     """Rien n'est coché d'office ; rien n'est supprimé sans une seconde confirmation."""
 
-    def __init__(self, service, root: str, parent=None) -> None:
-        super().__init__(parent)
+    def __init__(self, service, root: str, parent=None, *, scope_valid=None) -> None:
+        super().__init__(parent, scope_valid=scope_valid)
         self._service, self._root, self._items = service, root, []
         self.setWindowTitle("Nettoyage local")
         self.resize(980, 640)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(22, 20, 22, 20)
         layout.setSpacing(10)
+        layout.addWidget(_label(f"Dossier du projet : {root}", "subtitle"))
         layout.addWidget(_label(
             "Cochez ce que vous voulez écarter du projet. Les éléments vont d'abord en quarantaine, "
             "d'où vous pouvez les restaurer. L'espace disque n'est libéré qu'à la suppression.", "subtitle"))
@@ -430,12 +453,23 @@ class CleanupDialog(_TaskDialog):
     def _isolate(self) -> None:
         from cleanup import CHECK
 
+        if not self._context_ok():
+            return
         chosen = self._chosen()
+        if not chosen:
+            return
         unknown = [i["name"] for i in chosen if i["category"] == CHECK]
         text = f"Déplacer {len(chosen)} élément(s) en quarantaine ?"
         if unknown:
             text += "\n\nLeur utilité est inconnue, le projet peut en dépendre :\n• " + "\n• ".join(unknown[:12])
-        if QMessageBox.question(self, "Quarantaine", text) != QMessageBox.StandardButton.Yes:
+        if QMessageBox.question(self, "Quarantaine", text,
+                                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                                QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+            return
+        if not self._context_ok():
+            return
+        if chosen != self._chosen():
+            self.status.setText("Sélection modifiée pendant la confirmation. Aucun déplacement effectué.")
             return
 
         def done(result: object) -> None:
@@ -469,6 +503,8 @@ class CleanupDialog(_TaskDialog):
         return row.data(0, DATA)
 
     def _restore(self) -> None:
+        if not self._context_ok():
+            return
         record = self._held_choice()
         if record is not None:
             def done(_result: object) -> None:
@@ -478,12 +514,19 @@ class CleanupDialog(_TaskDialog):
             self._run("Restauration…", lambda: self._service.quarantine.restore(record["id"]), done)
 
     def _delete(self) -> None:
+        if not self._context_ok():
+            return
         record = self._held_choice()
         if record is None or QMessageBox.warning(
                 self, "Suppression définitive",
                 f"Supprimer définitivement « {record['name']} » ? Il ne pourra plus être récupéré.",
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
                 QMessageBox.StandardButton.Cancel) != QMessageBox.StandardButton.Yes:
+            return
+        if not self._context_ok():
+            return
+        if record != self._held_choice():
+            self.status.setText("Sélection modifiée pendant la confirmation. Aucun élément supprimé.")
             return
 
         def done(_result: object) -> None:

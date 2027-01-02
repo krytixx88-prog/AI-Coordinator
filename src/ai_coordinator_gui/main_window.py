@@ -302,7 +302,8 @@ class MainWindow(QMainWindow):
         else:
             cid = self._vm.coordination_project_id(project.project_id)
             root = str(project.root_path or project.location or "")
-            InspectionDialog(service, cid, root, project.name, action_id, choix, self).exec()
+            InspectionDialog(service, cid, root, project.name, action_id, choix, self,
+                             scope_valid=self._quick_scope(project)).exec()
 
     def _preparer_resultat_analyse(self, run_id: str) -> None:
         service, project = self._vm.coordination, self._vm.get_active_project()
@@ -371,6 +372,13 @@ class MainWindow(QMainWindow):
                     "il ne fait plus partie des constats répétés retenus")
         return f"Retrait annulé, mais ce constat n'est pas transmis pour l'instant : {pourquoi}."
 
+    def _quick_scope(self, project):
+        """Tool dialogs can process a project change during a modal consent."""
+        def identity(record):
+            return (record.project_id, record.root_path or record.location, record.kind, record.lifecycle_state) if record else None
+        original = identity(project)
+        return lambda: original is not None and identity(self._vm.get_active_project()) == original
+
     def _open_pc_diagnostic(self) -> None:
         """Diagnostic en lecture seule, rattaché à une opération réelle : ce n'est ni un outil général ni une mission."""
         project = self._vm.get_active_project()
@@ -378,7 +386,8 @@ class MainWindow(QMainWindow):
             return
         from pc_diagnostic import project_scope
 
-        PCDiagnosticDialog(project_scope(project.project_id, project.root_path), project.name, project.root_path, self).exec()
+        PCDiagnosticDialog(project_scope(project.project_id, project.root_path), project.name, project.root_path, self,
+                           scope_valid=self._quick_scope(project)).exec()
         self._reread(quiet=True)
 
     def _open_cleanup(self) -> None:
@@ -386,7 +395,7 @@ class MainWindow(QMainWindow):
             return
         project = self._vm.get_active_project()
         if project is not None and self._vm.coordination is not None:
-            CleanupDialog(self._vm.coordination, project.root_path, self).exec()
+            CleanupDialog(self._vm.coordination, project.root_path, self, scope_valid=self._quick_scope(project)).exec()
             self._reread(quiet=True)
 
     def _montrer_puis_relire(self) -> None:
