@@ -175,10 +175,11 @@ class TestGuiV03Contracts(unittest.TestCase):
         self.assertLess(susp_home.technical_readiness.percent or 0, 100)
 
     def test_theme_follows_the_validated_palette(self) -> None:
-        # Couleurs de docs/design/reference/rc6
-        self.assertEqual(PALETTE["bg_canvas"], "#191C21")
-        self.assertEqual(PALETTE["bg_surface"], "#242932")
-        self.assertEqual(PALETTE["accent"], "#8DB5E5")
+        # Nouvelle direction ardoise demandée : les surfaces évoluent,
+        # les teintes d'état métier validées ci-dessous restent identiques.
+        self.assertEqual(PALETTE["bg_canvas"], "#101722")
+        self.assertEqual(PALETTE["bg_surface"], "#1C293B")
+        self.assertEqual(PALETTE["accent"], "#9ACBFF")
         # Palette sémantique commune (PILOTAGE_INTELLIGENT, section 3)
         self.assertEqual(PALETTE["status_ok"], "#78C6A0")
         self.assertEqual(PALETTE["status_alert"], "#E47878")

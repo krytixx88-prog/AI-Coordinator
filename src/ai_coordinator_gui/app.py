@@ -191,7 +191,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if translator.load("qtbase_fr", QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath)):
         app.installTranslator(translator)
 
-    app.setFont(QFont("Segoe UI", 10))
+    app.setFont(QFont("Segoe UI", 11))
     app.setStyleSheet(build_stylesheet())
 
     import telemetrie

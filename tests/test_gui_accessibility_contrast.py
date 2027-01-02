@@ -32,3 +32,45 @@ def test_core_readable_text_keeps_contrast_without_recoloring_status_semantics()
                              ("status_alert","bg_surface"), ("status_wait","bg_surface"),
                              ("on_primary","primary")):
         assert contrast(text, background) >= 4.5
+
+
+def test_slate_surface_hierarchy_and_type_ramp_remain_readable():
+    from ai_coordinator_gui.theme import TYPE_SCALE
+    distinct = ["bg_canvas","bg_sidebar","bg_surface","bg_surface_alt","bg_elevated","bg_input"]
+    assert len({PALETTE[k] for k in distinct})==len(distinct)
+    for surface in distinct:
+        for text in ("text_primary","text_secondary","text_muted","status_ok","status_wait","status_alert"):
+            assert contrast(text,surface)>=4.5,(text,surface)
+    assert contrast("on_primary","primary_hover")>=4.5
+    assert contrast("nav_active","bg_selection")>=4.5
+    assert TYPE_SCALE["title"]>=24 and TYPE_SCALE["section"]>=18
+    assert TYPE_SCALE["card"]>TYPE_SCALE["body"]>=15
+    assert TYPE_SCALE["secondary"]>=14 and TYPE_SCALE["meta"]>=13
+    stylesheet=build_stylesheet()
+    for role, size in (("pageTitle","title"),("sectionTitle","section"),("cardTitle","card"),("subtitle","secondary"),("muted","meta")):
+        block=stylesheet.split(f'QLabel[role="{role}"] {{',1)[1].split('}',1)[0]
+        assert f'font-size: {TYPE_SCALE[size]}px' in block
+    assert f"border-left: 3px solid {PALETTE['accent']}" in stylesheet
+
+
+def test_native_sidebar_compact_width_preserves_navigation_label_room():
+    import pytest
+    pytest.importorskip("PySide6")
+    from PySide6.QtWidgets import QApplication
+    from ai_coordinator_gui.widgets.sidebar import Sidebar
+    app=QApplication.instance() or QApplication([])
+    nav=Sidebar()
+    nav.setStyleSheet(build_stylesheet())
+    nav.resize(192,640);nav.show();app.processEvents()
+    assert nav.width()==192
+    for button in nav._buttons.values():
+        metrics=button.fontMetrics()
+        required=metrics.horizontalAdvance(button.text())+button.iconSize().width()+24
+        # The Windows native run verifies actual text widths. A headless
+        # backend without system fonts can give every glyph the same tofu width.
+        if metrics.horizontalAdvance("iiii") != metrics.horizontalAdvance("WWWW"):
+            assert button.width()>=required,(button.text(),button.width(),required)
+        assert button.height()>=40
+    nav.set_active_page("quality")
+    assert nav._buttons["settings"].isChecked()
+    nav.close();app.processEvents()

@@ -29,7 +29,7 @@ class Header(QFrame):
         self.setObjectName("Header")
         self.setFixedHeight(56)
         line = QHBoxLayout(self)
-        line.setContentsMargins(16, 0, 24, 0)
+        line.setContentsMargins(16, 0, 20, 0)
         line.setSpacing(12)
         mark = QLabel()
         mark.setPixmap(QIcon(str(LOGO)).pixmap(QSize(24, 24)))      # la même image que la barre des tâches et le raccourci
@@ -38,7 +38,7 @@ class Header(QFrame):
         brand.setProperty("role", "brand")
         line.addWidget(brand, 1)
         number = QLabel(f"V{version}")
-        number.setProperty("role", "subtitle")
+        number.setProperty("role", "meta")
         line.addWidget(number)
 
 
@@ -48,9 +48,9 @@ class Sidebar(QFrame):
     def __init__(self) -> None:
         super().__init__()
         self.setObjectName("Sidebar")
-        self.setFixedWidth(224)
+        self.setFixedWidth(192)
         root = QVBoxLayout(self)
-        root.setContentsMargins(16, 16, 16, 16)
+        root.setContentsMargins(12, 16, 12, 16)
         root.setSpacing(4)
         self._group = QButtonGroup(self)
         self._group.setExclusive(True)
@@ -59,9 +59,9 @@ class Sidebar(QFrame):
             if index:
                 line = QFrame()
                 line.setObjectName("HairlineH")
-                root.addSpacing(12)
+                root.addSpacing(8)
                 root.addWidget(line)
-                root.addSpacing(12)
+                root.addSpacing(8)
             if caption:
                 heading = QLabel(caption)
                 heading.setProperty("role", "eyebrow")
@@ -72,7 +72,7 @@ class Sidebar(QFrame):
                 button.setObjectName("NavButton")
                 button.setCheckable(True)
                 button.setIconSize(QSize(18, 18))
-                button.setFixedHeight(36)
+                button.setFixedHeight(40)
                 button.setCursor(Qt.CursorShape.PointingHandCursor)
                 button.clicked.connect(lambda _checked=False, k=key: self.page_selected.emit(k))
                 self._group.addButton(button)
