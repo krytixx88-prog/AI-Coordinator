@@ -1078,7 +1078,30 @@ def _consolidate_fallback(idea, extracted, fields, missing, refs, chunk_count, *
     return payload
 
 
-def analyze(store, project_id, idea, sources, missing_sources, provider, *, parent_id=None, repair=False, catalogue=None, snapshot=None, tools=None, method=None, gratuit=None, on_rejected=None, compact_rules=None, max_input_chars=None, chunk_sources=None, partie=None, require_complete_sources=False):
+def _source_id_only(line):
+    return bool(re.search(r'\bS\d+\b', line) and not re.search(r'[^\W\d_]', re.sub(r'\bS\d+\b', '', line)))
+
+
+def _substantive_source_notes(payload, required=()):
+    """Minimum structural meaning, not a proof of semantic correctness.
+
+    An S-id (or a list of IDs) belongs to citations, never to requirements
+    or factual notes. Every required code source needs a note linking it to
+    actual words; independent review still verifies the claim itself.
+    """
+    if not set(required) <= set(payload.get('sources', ())):
+        return False
+    notes = [line for field in ('requirements', 'assumptions', 'exclusions', 'risks', 'dependencies', 'questions')
+             for line in payload.get(field, ())]
+    for line in notes:
+        if _source_id_only(line):
+            return False
+    return all(any(re.search(rf'\b{re.escape(key)}\b', line)
+                   and re.search(r'[^\W\d_]{3,}', re.sub(r'\bS\d+\b', '', line)) for line in notes)
+               for key in required)
+
+
+def analyze(store, project_id, idea, sources, missing_sources, provider, *, parent_id=None, repair=False, catalogue=None, snapshot=None, tools=None, method=None, gratuit=None, on_rejected=None, compact_rules=None, max_input_chars=None, chunk_sources=None, partie=None, require_complete_sources=False, named_source_refs=()):
     """One provider call by default; optional single field-shape repair. No mission creation.
     sources maps immutable source references to relevant text supplied by caller.
     provider is a callable accepting (rules, serialized_data), returning JSON text.
@@ -1117,6 +1140,7 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
         from framing_catalogue import catalogue_evidence
         sources = {**sources, **catalogue_evidence(catalogue, project_id)}
     refs = {f'S{i}': ref for i, ref in enumerate(sources, 1)}
+    named_ids = {k for k, ref in refs.items() if require_complete_sources and ref in named_source_refs}
     evidence = {key: {'reference': ref, 'text': sources[ref]}
                 for key, ref in refs.items()}
     data = json.dumps(dict(project=project, idea=idea, sources=evidence,
@@ -1239,14 +1263,15 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
     last_raw = None
     completed_checkpoint = None
 
-    def _send(rules_text, payload_text, call_schema):
+    def _send(rules_text, payload_text, call_schema, sender=None):
         nonlocal last_raw
+        sender = provider if sender is None else sender
         if direct:
-            verifier_cout(provider, gratuit)
-        structured = getattr(provider, 'structured', None)
+            verifier_cout(sender, gratuit)
+        structured = getattr(sender, 'structured', None)
         try:
             raw = (structured(rules_text, payload_text, call_schema)
-                   if callable(structured) else provider(rules_text, payload_text))
+                   if callable(structured) else sender(rules_text, payload_text))
         except AgentError as exc:
             if exc.kind in ('invalid', 'output_limit'):
                 _notify_rejected('provider_' + exc.kind, None,
@@ -1299,6 +1324,39 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
 
         target_chars = max(MIN_CHUNK_CHARS, int(budget_chars))
         chunk_rules = CHUNK_RULES + NAMED_CHUNK_RULES if named_chain else CHUNK_RULES
+        explicit_note_rule = ('\nFor each requested code/test source in this request, write an actual factual note '
+                              'with its exact S-id in the note, describing the relevant code or test. '
+                              'Never put an S-id alone or a list of ids in requirements or any factual note.')
+        if named_ids:
+            chunk_rules += explicit_note_rule + ' Requested source ids: ' + ', '.join(sorted(named_ids)) + '.'
+        semantic_failed = []
+        relay_calls = 0
+
+        def alternate(rules_text, body_text, schema_):
+            if (not named_ids or max_input_chars is not None or relay_calls >= MAX_CHUNKS
+                    or not isinstance(provider, _AgentProvider)):
+                return None
+            relay = provider.synthesis_relay()
+            if relay is None:
+                return None
+            # Same bounded source/run payload and schema, never an inflated context.
+            if len(rules_text) + len(body_text) > 60_000:
+                return None
+            if relay.context_budget and not relay.can_fit_synthesis(rules_text, body_text, schema_):
+                return None
+            return relay
+
+        def relay_send(relay, rules_text, body_text, schema_):
+            nonlocal relay_calls
+            relay_calls += 1
+            try:
+                return _send(rules_text, body_text, schema_, sender=relay)
+            except _RejectedAnswer:
+                return None
+            except AgentError as exc:
+                if exc.kind in ('cancelled', 'walls'):
+                    raise
+                return None
         overhead_base = {
             'project': project,
             'idea': named_chain['current'] if named_chain else idea[:2000],
@@ -1405,7 +1463,8 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
 
         def reusable(cached, chunk_evidence):
             return (cached is not None and not invalid_fields(cached, CHUNK_SCHEMA['required'])
-                    and not cached['missing_sources'] and valid_chunk_references(cached, chunk_evidence))
+                    and not cached['missing_sources'] and valid_chunk_references(cached, chunk_evidence)
+                    and (not named_ids or _substantive_source_notes(cached, named_ids & chunk_evidence.keys())))
 
         def children(chunk_evidence, depth):
             if depth >= MAX_CHUNK_DEPTH:
@@ -1520,6 +1579,10 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
                 _notify_rejected('invalid_chunk_references', last_raw)
                 note_missing(chunk_evidence, idx_label, 'références absentes ou hors du lot')
                 return
+            if named_ids and not _substantive_source_notes(parsed, named_ids & chunk_evidence.keys()):
+                _notify_rejected('non_substantive_chunk_notes', last_raw)
+                semantic_failed.append((idx_label, chunk_evidence, body, schema, key))
+                return
             # Only schema-valid and source-checked notes, with the application's existing secret
             # masking, are retained. The malformed/raw reply is never in the checkpoint.
             parsed = {k: [_redact_text(v) for v in values] for k, values in parsed.items()}
@@ -1552,6 +1615,49 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
         if checkpoint is not None and (new_top_level or first_deferred is not None or cursor):
             persist(first_deferred if first_deferred is not None else 0)
 
+        # A reference-only answer is not evidence. If nothing useful was
+        # recovered, relay the complete bounded request once, not every chunk.
+        useful = any(extracted[k] for k in ('requirements', 'assumptions', 'exclusions', 'risks', 'dependencies', 'questions'))
+        if semantic_failed and not useful and not missing and not failed_chunks:
+            relay_rules = rules + explicit_note_rule + ' Requested source ids: ' + ', '.join(sorted(named_ids)) + '.'
+            relay = alternate(relay_rules, data, schema)
+            if relay is not None:
+                answer = _clean_snapshot_lists(relay_send(relay, relay_rules, data, schema))
+                if (not invalid_fields(answer) and not answer['missing_sources']
+                        and named_ids <= set(answer['sources']) <= set(refs)
+                        and _substantive_source_notes(answer, named_ids)):
+                    provider.final_agent = relay.agent
+                    answer['assumptions'].append('Cadrage relayé : les notes locales sans contenu exploitable n’ont pas été reprises.')
+                    completed_checkpoint = checkpoint
+                    return answer
+                if answer is not None:
+                    _notify_rejected('non_substantive_relay', last_raw)
+        elif semantic_failed and useful and not missing and not failed_chunks:
+            # Keep genuinely useful extraction. Repeat only failed independent
+            # chunks with the one authorised alternate, within the same cap.
+            remaining = []
+            for index, (label, chunk_evidence, body, chunk_schema, key) in enumerate(semantic_failed):
+                relay_rules = chunk_rules + '\nCite exactly the source keys and provide substantive notes.'
+                relay = alternate(relay_rules, body, chunk_schema)
+                answer = relay_send(relay, relay_rules, body, chunk_schema) if relay is not None else None
+                if (not invalid_fields(answer, CHUNK_SCHEMA['required']) and not answer['missing_sources']
+                        and valid_chunk_references(answer, chunk_evidence)
+                        and _substantive_source_notes(answer, named_ids & chunk_evidence.keys())):
+                    answer = {k: [_redact_text(v) for v in values] for k, values in answer.items()}
+                    memo[key] = answer
+                    for k, values in answer.items():
+                        extracted[k].extend(values)
+                    persist(cursor)
+                else:
+                    if answer is not None:
+                        _notify_rejected('non_substantive_relay_chunk', last_raw)
+                    # A second failure is a real blocker, not a reason to
+                    # bombard the same alternate with all the pending chunks.
+                    remaining.extend(semantic_failed[index:])
+                    break
+            semantic_failed = remaining
+        for label, chunk_evidence, *_ in semantic_failed:
+            note_missing(chunk_evidence, label, 'notes d’analyse non substantielles')
         deduped = {k: _dedupe_lines(v) for k, v in extracted.items()}
         deduped['sources'] = [k for k in deduped['sources'] if k in refs]
         # The local notices are added deterministically, not entrusted to the model.
@@ -1648,7 +1754,8 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
             if fits_synthesis(candidate_rules, candidate_data, exact=True):
                 synth_request, synth_data, synth_rules = candidate, candidate_data, candidate_rules
                 compact_catalogue = fits = True
-        if not fits:
+        relay = alternate(synth_rules, synth_data, synth_schema) if not fits else None
+        if not fits and relay is None:
             # Never crop a verified list or the durable reference just to buy a
             # synthesis. Unknown evidence stays unknown, not an accepted plan.
             reason = ('référentiel ou preuves nécessaires hors budget de synthèse'
@@ -1657,10 +1764,10 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
             return _consolidate_fallback(idea, deduped, fields, missing, refs, len(chunks), reason=reason)
         if snapshot is not None:
             extra = (CONTESTATION_RULES if method and method.get('items') else '') + ('' if routine_target else COMPARISON_RULES)
-            if fits_synthesis(synth_rules + extra, exact=compact_catalogue):
+            if relay is None and fits_synthesis(synth_rules + extra, exact=compact_catalogue):
                 synth_rules += extra
         try:
-            final_payload = _clean_snapshot_lists(_send(synth_rules, synth_data, synth_schema))
+            final_payload = _clean_snapshot_lists(_send(synth_rules, synth_data, synth_schema, sender=relay))
         except _RejectedAnswer:
             return _consolidate_fallback(idea, deduped, fields, missing, refs, len(chunks),
                                          reason='réponse de synthèse inutilisable')
@@ -1670,6 +1777,8 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
                                              reason='synthèse rejetée par le fournisseur ou son adaptateur')
             if _is_context_error(exc):
                 return _consolidate_fallback(idea, deduped, fields, missing, refs, len(chunks))
+            if relay is not None and isinstance(exc, AgentError) and exc.kind not in ('cancelled', 'walls'):
+                return _consolidate_fallback(idea, deduped, fields, missing, refs, len(chunks), reason='relais de synthèse indisponible')
             raise
         if invalid_fields(final_payload):
             _notify_rejected('invalid_synthesis_fields', last_raw)
@@ -1686,6 +1795,8 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
                 gaps.append(field)
         if any(ref not in synth_request['sources_index'] for ref in final_payload['sources']):
             gaps.append('sources')
+        if named_ids and not _substantive_source_notes(final_payload, named_ids):
+            gaps.append('notes substantielles')
         if gaps:
             _notify_rejected('incomplete_synthesis_notes', last_raw)
             return _consolidate_fallback(idea, deduped, fields, missing, refs, len(chunks),
@@ -1693,7 +1804,7 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
         # A schema-valid synthesis can still contain malformed plan metadata.
         # Only the existing local adapter may make one bounded repair call;
         # never re-read sources or regenerate the accepted plan.
-        if (isinstance(provider, _AgentProvider) and use_compact and max_input_chars is None
+        if (relay is None and isinstance(provider, _AgentProvider) and use_compact and max_input_chars is None
                 and not missing and (partie is not None or not (method or {}).get('items'))
                 and not (method or {}).get('releve') and not (method or {}).get('releve_incomplet')):
             repaired = _repair_bounded_synthesis_metadata(
@@ -1701,9 +1812,12 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
                 partie=partie, named_target=routine_target)
             if repaired is not None:
                 final_payload = repaired
+        if relay is not None:
+            provider.final_agent = relay.agent
+            local_notes.append('Synthèse relayée sans relire les lots exploitables.')
         if compact_catalogue:
             local_notes.append('Catalogue compact transmis : décisions et identifiants conservés, sans relire les lots.')
-        if len(synth_rules) + len(synth_data) > target_chars:
+        if relay is None and len(synth_rules) + len(synth_data) > target_chars:
             local_notes.append('Synthèse réalisée dans un contexte local adapté, sans relire les lots.')
         final_payload['assumptions'] = _dedupe_lines([*local_notes, *final_payload['assumptions']])
         if not missing and not final_payload['missing_sources']:
@@ -1745,6 +1859,13 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
         raise ValueError('La réponse de l’IA est incomplète. Ne renvoyez pas la même demande telle quelle. Détail : ' + error)
     if snapshot is not None:
         cite_files(payload, refs, snapshot)
+    if named_ids and not _substantive_source_notes(payload):
+        # Even a direct answer must not treat a bare citation as an
+        # actionable requirement. Retain the useful notes in the draft.
+        _notify_rejected('non_substantive_framing_notes', last_raw)
+        for field in ('requirements', 'assumptions', 'exclusions', 'risks', 'dependencies', 'questions'):
+            payload[field] = [line for line in payload[field] if not _source_id_only(line)]
+        payload['missing_sources'].append('Notes de cadrage non substantielles : références seules.')
     if require_complete_sources and (missing or payload['missing_sources']) and payload['lots']:
         # A proposed repair of explicitly requested files is not an executable
         # plan unless all the requested evidence was available and analysed.

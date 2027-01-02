@@ -327,15 +327,24 @@ class _AgentProvider:
 
     _EXPLICIT_NOTE = '\n[Fichiers locaux autoris\u00e9s transmis comme contexte :] Sources S ci-dessous ; ne pas annexer les fichiers absents.'
 
-    def __init__(self, agent, cwd, cancel, measures=None, watch=None, gratuit='', *, explicit_sources=False):
+    def __init__(self, agent, cwd, cancel, measures=None, watch=None, gratuit='', *, explicit_sources=False, relay_factory=None):
         self.gratuit = gratuit
         self.agent, self.cwd, self.cancel, self.measures, self.watch = agent, cwd, cancel, measures, watch
         self.context_budget = _local_context_budget(agent)
         self.compact_rules = bool(self.context_budget)
         self.explicit_sources = explicit_sources and getattr(agent, 'local', False)
+        self.relay_factory, self._relay = relay_factory, None
+        self.final_agent = agent
         if self.explicit_sources and self.context_budget:
             self.context_budget = {**self.context_budget, 'max_input_chars': max(
                 1, self.context_budget['max_input_chars'] - len(self._EXPLICIT_NOTE))}
+
+    def synthesis_relay(self):
+        # One alternative per framing, only when the caller supplied an approved route.
+        if self.relay_factory is not None:
+            factory, self.relay_factory = self.relay_factory, None
+            self._relay = factory()
+        return self._relay
 
     def _prompt(self, rules, data):
         if self.explicit_sources:
@@ -593,16 +602,41 @@ def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None,
     if head(root) != revision:
         raise ValueError('La révision du projet a changé pendant la préparation. Aucun appel de cadrage effectué.')
     with snapshot(root, revision) as (folder, files):
-        framing_id, agent = _call(
-            pool, agent, lambda selected: analyze(
-                store, project_id, idea, sources, named['missing'],
-                _AgentProvider(selected.lighter() if light else selected.written_once(), folder, cancel, measures, watch, voeu,
-                               explicit_sources=ciblee),
-                parent_id=parent_id, gratuit=voeu, repair=True, tools=tools, method=method, on_rejected=rejected,
-                snapshot={'revision': revision, 'files': files, 'absent': absent}, partie=partie,
-                require_complete_sources=ciblee),
-            cancel, select=lambda excluded: choisir(excluded).agent,
-            refus=_refus(pool, voeu, level=niveau_selection))
+        final_agent = None
+
+        def work(selected):
+            nonlocal final_agent
+            def relay_factory():
+                # A bounded repair needing more judgement warrants the ordinary
+                # level, not an unrestricted upgrade to advanced models.
+                excluded = [selected.id]
+                for candidate in pool.agents.values():
+                    if not candidate.models and max(candidate.levels()) > STANDARD:
+                        excluded.append(candidate.id)
+                    excluded.extend(candidate.using(m.name).key for m in candidate.models if m.level > STANDARD)
+                choice = pool.select(level=STANDARD, strict_level=True, gratuit=voeu, exclude=tuple(excluded))
+                if choice is None or choice.level != STANDARD:
+                    return None
+                if watch is not None:
+                    watch(f'Relais du cadrage borné au niveau {LEVELS[STANDARD]} : {choice.agent.label} ({choice.agent.model or "défaut"})')
+                return _AgentProvider(choice.agent.written_once(), folder, cancel, measures, watch, voeu,
+                                      explicit_sources=True)
+
+            provider = _AgentProvider(selected.lighter() if light else selected.written_once(), folder, cancel,
+                                      measures, watch, voeu, explicit_sources=ciblee,
+                                      relay_factory=relay_factory if ciblee and niveau_selection <= STANDARD
+                                      and getattr(selected, 'local', False) else None)
+            ident = analyze(store, project_id, idea, sources, named['missing'], provider,
+                            parent_id=parent_id, gratuit=voeu, repair=True, tools=tools, method=method,
+                            on_rejected=rejected, snapshot={'revision': revision, 'files': files, 'absent': absent},
+                            partie=partie, require_complete_sources=ciblee,
+                            named_source_refs=tuple(named['sources']))
+            final_agent = provider.final_agent
+            return ident
+
+        framing_id, agent = _call(pool, agent, work, cancel, select=lambda excluded: choisir(excluded).agent,
+                                  refus=_refus(pool, voeu, level=niveau_selection))
+        agent = final_agent or agent
     if manifest is not None:
         courants = donnees['etat']['courants']
         # A blob ID is reusable only for a complete source supplied to the

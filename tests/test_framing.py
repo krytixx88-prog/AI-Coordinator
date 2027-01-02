@@ -596,9 +596,11 @@ def test_local_explicit_sources_are_collected_across_bounded_chunks(world, bad):
         if 'chunk' in body:
             for k, v in body['sources'].items():
                 pieces[v['reference']].append(re.sub(r'^\[partie \d+/\d+\]\n', '', v['text']))
-            return {k: list(body['sources']) if k == 'sources' else [] for k in CHUNK_SCHEMA['required']}
+            notes = {k: list(body['sources']) if k == 'sources' else [] for k in CHUNK_SCHEMA['required']}
+            notes['assumptions'] = [f'{k}: code nomm explicitement dans la demande.' for k, v in body['sources'].items() if v['reference'].split(':', 1)[-1] in targets]
+            return notes
         payload = {f: [] for f in Store.FRAMING_FIELDS + ('proposal','critique','choices','method')}
-        return payload | {'objective': 'Corriger le calcul', 'sources': list(body.get('sources_index', {})),
+        return payload | body.get('extracted', {}) | {'objective': 'Corriger le calcul', 'sources': list(body.get('sources_index', {})),
                           'acceptance': ['35 attendu'], 'lots': ['Corriger et tester.'],
                           'etapes': ['1 | simple | src/core/tableaux.py, tests/test_tableaux.py | -']}
     local = Local('local-cadre', frame=respond)
@@ -632,3 +634,124 @@ def test_direct_framing_missing_named_evidence_cannot_submit_a_plan(project, str
     assert payload['missing_sources'] == ['test absent']
     assert payload['lots'] == ([] if strict else ['Corriger le calcul.'])
     assert store.missions(pid) == []
+
+@pytest.mark.parametrize('case', ['empty', 'partial', 'strict', 'advanced_only', 'synthesis_budget', 'relay_bad', 'partial_bad', 'relay_unavailable'])
+def test_explicit_code_reference_only_relay_is_bounded_and_authorised(world, case):
+    from agents import STANDARD
+    from framing import CHUNK_SCHEMA
+    from reflection import niveau_cadrage
+    from test_orchestrator import sh
+    targets = {'src/core/tableaux.py': 'def mesure():\n    return 40\n#' + 'x'*4685 + '\n',
+               'tests/test_tableaux.py': 'def test_mesure():\n    assert mesure() == 35\n#' + 'y'*3390 + '\n'}
+    for name, text in targets.items():
+        path = world.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding='utf-8')
+    sh(world.root, 'add', '--', *targets)
+    sh(world.root, 'commit', '-m', 'bounded code relay')
+    local_calls, relay_calls, advanced_calls, rejected = [], [], [], []
+    class Local(Scripted):
+        local = True
+        def __init__(self):
+            super().__init__('qwen', advanced=False, frame=local_answer)
+            self.subscription = False
+        def context_budget(self, mode=None):
+            return {'max_input_chars': 6000, 'num_ctx': 4096, 'max_num_ctx': 6144}
+    class Normal(Scripted):
+        def levels(self):
+            return [STANDARD]
+    def body(prompt):
+        return json.loads(prompt.rsplit('--- DONN\u00c9ES ---\n',1)[1])
+    def notes(data, wanted):
+        return {k: list(data['sources']) if k == 'sources' else
+                [f'{s}: la valeur actuelle ou le témoin demandé figure dans le fichier.' for s in wanted]
+                if k == 'assumptions' else [] for k in CHUNK_SCHEMA['required']}
+    def local_answer(cwd, prompt):
+        data = body(prompt); local_calls.append(data)
+        assert 'chunk' in data, 'synthèse hors contexte ne doit pas revenir au local'
+        named = set(data['sources']) & {'S1','S2'}
+        if case in ('synthesis_budget','relay_unavailable'):
+            return notes(data, sorted(named))
+        if case in ('partial','partial_bad') and 'S1' in named:
+            return notes(data, ['S1'])
+        invalid = notes(data, [])
+        if not named:
+            invalid['requirements'] = list(data['sources'])  # reference-only pseudo-requirements
+        return invalid
+    def relay_answer(cwd, prompt):
+        data = body(prompt); relay_calls.append(data)
+        if case == 'relay_unavailable':
+            raise AgentError('unavailable', 'relais simulé indisponible')
+        if 'chunk' in data:
+            return notes(data, [] if case == 'partial_bad' else sorted(set(data['sources']) & {'S1','S2'}))
+        fields = {f: [] for f in Store.FRAMING_FIELDS + ('proposal','critique','choices','method')}
+        known = data.get('extracted', {})
+        sources = list(data.get('sources_index', data.get('sources', {})))
+        if case == 'relay_bad':
+            known = {'requirements':['S1','S2']}
+        elif not known:
+            known = {'assumptions':['S1: mesure renvoie 40.', 'S2: test exige 35.']}
+        return fields | known | {'objective':'Corriger le calcul', 'sources':sources,
+                                'lots':['Corriger le calcul et tester.'], 'acceptance':['35 attendu'],
+                                'etapes':['1 | simple | src/core/tableaux.py, tests/test_tableaux.py | -']}
+    def advanced_answer(*args):
+        advanced_calls.append(True)
+        pytest.fail('un modèle avancé ne doit pas suppléer ce cadrage ordinaire')
+    local = Local()
+    normal = Normal('sonnet', frame=relay_answer)
+    advanced = Scripted('opus', frame=advanced_answer)
+    pool = AgentPool(world.tmp/'relay-agents.json', [local, advanced] if case == 'advanced_only' else [local, normal, advanced])
+    pool.set_coordinator(local.id)
+    idea = 'Corriger seulement src/core/tableaux.py et tests/test_tableaux.py et tester.'
+    assert niveau_cadrage(idea) <= STANDARD
+    # A full reference which intentionally exceeds the local synthesis window.
+    method = {'text': 'Règles actives. '*550, 'items': []}
+    import reflection
+    original = reflection.rejection_handler
+    # Keep the existing metadata journal (the test also captures reasons).
+    def handler(directory, project_id, measures, watch=None):
+        wrapped = original(directory, project_id, measures, watch)
+        def log(event):
+            rejected.append(event['reason']); wrapped(event)
+        return log
+    from unittest.mock import patch
+    with patch.object(reflection, 'rejection_handler', handler):
+        fid, author = reflect(world.store, world.project, world.root, idea, pool,
+                              method=method, choix_gratuit=(idea,'exigence' if case == 'strict' else 'preference'))
+    payload = world.store.framings(world.project)[-1]['payload']
+    assert local_calls and not advanced_calls
+    if case in ('strict','advanced_only','relay_bad','partial_bad','relay_unavailable'):
+        assert not payload['lots']
+        if case != 'relay_unavailable':
+            assert payload['missing_sources']
+        assert author == local.id
+        if case in ('strict','advanced_only'):
+            assert not relay_calls
+        else:
+            assert len(relay_calls) == 1
+        if case in ('partial_bad','relay_unavailable'):
+            assert any(line.startswith('S1:') for line in payload['assumptions'])
+    else:
+        assert payload['lots'] == ['Corriger le calcul et tester.']
+        assert not payload['missing_sources'] and author == normal.id
+        if case == 'empty':
+            assert len(relay_calls)==1 and 'sources' in relay_calls[0] and 'chunk' not in relay_calls[0]
+            assert relay_calls[0]['project_method'] == method['text']
+        elif case == 'partial':
+            assert all('S1' not in r['sources'] for r in relay_calls if 'chunk' in r), 'repeat useful code chunk'
+            assert 'extracted' in relay_calls[-1]
+        else:
+            assert len(relay_calls)==1 and 'extracted' in relay_calls[0]
+    if case not in ('synthesis_budget','relay_unavailable'):
+        assert 'non_substantive_chunk_notes' in rejected
+    assert world.store.missions(world.project) == []
+
+@pytest.mark.parametrize('bad', ['S1', 'S1, S2', '[S1 / S2]', 'S1 – S2.'])
+def test_direct_named_framing_does_not_promote_reference_only_notes(project, bad):
+    store,pid = project
+    analyze(store,pid,'Corriger le calcul',{'source':'Code existant','test':'Test existant'},[],
+            lambda *_: response(sources=['S1','S2'], requirements=[bad,'Conserver le calcul exact.'], lots=['Corriger.']),
+            require_complete_sources=True, named_source_refs=('source','test'))
+    payload = store.framings(pid)[-1]['payload']
+    assert payload['requirements'] == ['Conserver le calcul exact.']
+    assert not payload['lots'] and payload['missing_sources']
