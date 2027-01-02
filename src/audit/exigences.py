@@ -9,6 +9,7 @@ import hashlib
 import json
 import re
 from collections import defaultdict
+from functools import lru_cache
 from pathlib import Path
 
 from agents import keep, load_kept
@@ -47,17 +48,42 @@ def _phrases(texte):
     return sortie
 
 
-def enonces(source, texte, phase):
+def _phrases_bloc(contenu, entier):
+    contenu = ' '.join(contenu.split()) if not entier else contenu.strip()
+    return tuple(phrase for phrase in ([contenu] if entier or len(contenu) < 220 else _phrases(contenu))
+                 if not VIDE.match(phrase))
+
+
+def _memo_corpus():
+    """Pure repeated calculations, local to one inventory. No evidence reused across reads."""
+    blocs = lru_cache(maxsize=8192)(_phrases_bloc)
+    cles = lru_cache(maxsize=8192)(cle)
+    passages = lru_cache(maxsize=8192)(lambda texte: bool(PASSAGE.search(texte)))
+
+    # Bound memory even with very large, unique or sensitive paragraphs.
+    def phrases(contenu, entier):
+        return blocs(contenu, entier) if len(contenu) <= 2048 else _phrases_bloc(contenu, entier)
+
+    def identifiant(source, texte):
+        return cles(source, texte) if len(source) <= 2048 and len(texte) <= 2048 else cle(source, texte)
+
+    def passage(texte):
+        return passages(texte) if len(texte) <= 2048 else bool(PASSAGE.search(texte))
+
+    return phrases, identifiant, passage
+
+
+def enonces(source, texte, phase, *, _memo=None):
     """[{source, ligne, section, texte, phase, cle}] : every line of the document, none skipped silently."""
     trouves, titres, bloc, debut, code, entete = [], [], [], 0, None, ''
+    phrases, identifiant = (_memo[:2] if _memo else (_phrases_bloc, cle))
 
     def ajoute(ligne, contenu, *, entier=False):
         colonnes = [f'colonnes : {entete.strip("| ")}'] if entete else []       # what each cell of a row means
-        contenu = ' '.join(contenu.split()) if not entier else contenu.strip()
-        for phrase in ([contenu] if entier or len(contenu) < 220 else _phrases(contenu)):
-            if not VIDE.match(phrase):
-                trouves.append({'source': source, 'ligne': ligne, 'section': ' > '.join([t for _, t in titres] + colonnes), 'phase': phase,
-                                'texte': phrase, 'cle': cle(source, phrase)})
+        section = ' > '.join([t for _, t in titres] + colonnes)
+        for phrase in phrases(contenu, entier):
+            trouves.append({'source': source, 'ligne': ligne, 'section': section, 'phase': phase,
+                            'texte': phrase, 'cle': identifiant(source, phrase)})
 
     def ferme():
         nonlocal bloc
@@ -108,7 +134,7 @@ def enonces(source, texte, phase):
     for e in trouves:
         deja = uniques.get(e['cle'])
         if deja is not None and deja['section'] != e['section']:       # the same words under another heading rule something else
-            e = e | {'cle': cle(source, e['section'] + '\n' + e['texte'])}
+            e = e | {'cle': identifiant(source, e['section'] + '\n' + e['texte'])}
         uniques.setdefault(e['cle'], e)
     return list(uniques.values())
 
@@ -214,6 +240,8 @@ def inventaire(root, *, attendus=(), cadrages=()):
     if partiel == b'true':
         resultat.missing.append('Historique Git partiel')
     vus, anciens, courants = {}, set(), set()
+    memo = _memo_corpus()
+    passage = memo[2]
     for commit, chemin, oid, phase, actuel, data in sources.corpus(root, revision, documents):
         ref = f'{commit}:{chemin}'
         try:
@@ -231,9 +259,9 @@ def inventaire(root, *, attendus=(), cadrages=()):
             continue
         if actuel:
             resultat.missing.extend(sources.liens_absents(chemin, texte, documents))
-        elements = enonces(chemin, texte, phase or 'exigences')
+        elements = enonces(chemin, texte, phase or 'exigences', _memo=memo)
         if not phase:   # Keep the whole paragraph, including sentences after the decision, not the entire work log.
-            lignes = {e['ligne'] for e in elements if PASSAGE.search(e['section']) or PASSAGE.search(e['texte'])}
+            lignes = {e['ligne'] for e in elements if passage(e['section']) or passage(e['texte'])}
             elements = [e for e in elements if e['ligne'] in lignes]
         if not elements:
             if phase:
