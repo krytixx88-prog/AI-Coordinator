@@ -693,6 +693,50 @@ def asked_commands(steps):
     return [argv for i, argv in enumerate(found) if argv not in found[:i]][:6]
 
 
+
+# A precisely named, confirmed collection check is distinct from running tests.
+_COLLECTION = r'python[ \t]+-m[ \t]+pytest[ \t]+(?:(?:--collect-only|--collectonly|--co)[ \t]+(?:-q|--quiet)|(?:-q|--quiet)[ \t]+(?:--collect-only|--collectonly|--co))'
+def requested_collections(wish, acceptance, exclusions=()):
+    refusal = (r"\b(?:jamais|never|interdit(?:e|s|es)?|forbidden|prohibited)\b|"
+               r"\b(?:ne\s+(?:(?:la|les|le)\s+|l['\u2019])?|n['\u2019])"
+               r"(?:lance|execute|ex\u00e9cute|effectue|fais)\s+(?:surtout\s+)?(?:pas|aucun(?:e|s|es)?)\b|"
+               r"\b(?:sans|ne\s+pas)\s+(?:lancer|executer|ex\u00e9cuter|effectuer)\b|"
+               r"\b(?:do\s+not|don't)\s+(?:run|execute|perform)\b")
+    if (not isinstance(wish, str) or not isinstance(acceptance, (list, tuple))
+            or not isinstance(exclusions, (list, tuple))
+            or any(not isinstance(text, str) or re.search(refusal, text, re.I)
+                   for text in [wish, *acceptance, *exclusions])):
+        return []             # a disagreement anywhere in the approved frame takes precedence
+    positive = re.compile(r'\b(?i:commande|command)[ \t]+(?:\x60)?(' + _COLLECTION +
+                          r')(?:\x60)?[ \t]+(?i:doit[ \t]+(?:fonctionner|r\u00e9ussir|passer|se terminer|collecter)|must[ \t]+(?:work|succeed|exit))\b')
+    requested = {tuple(m.group(1).split()) for m in positive.finditer(wish)}
+    result = []
+    confirmed = re.compile(r'\x60(' + _COLLECTION +
+        r')\x60[ \t]+(?i:se termine(?:ra)?\s+avec\s+(?:un\s+)?code(?:\s+de\s+sortie)?\s+0|doit\s+(?:fonctionner|r\u00e9ussir|passer|se terminer)|must\s+(?:work|succeed|exit))\b')
+    for criterion in acceptance or ():
+        if not isinstance(criterion, str) or re.search(refusal, criterion, re.I):
+            continue
+        for match in confirmed.finditer(criterion):
+            words = tuple(match.group(1).split())
+            if words in requested and list(words) not in result:
+                result.append(list(words))
+    return result
+
+
+def collection_proved(result):
+    argv = result.get('argv') or ()
+    if (result.get('criterion_collection') is not True or not pytest_head(argv)
+            or not re.fullmatch(_COLLECTION, 'python ' + ' '.join(argv[1:]))
+            or result.get('status') != 'passed' or type(result.get('code')) is not int or result['code'] != 0
+            or any(result.get(k) for k in ('incomplet','enceinte','droits','failed','non_verifies'))):
+        return None
+    output = result.get('output') or ''
+    if re.search(r'errors? during collection', output, re.I):
+        return None
+    count = re.search(r'(?m)^[ \t=]*(\d+) tests? collected in \d+(?:\.\d+)?s[ \t=]*\r?$',output)
+    return int(count.group(1)) if count and int(count.group(1))>0 else None
+
+
 def not_run(argv, tool, why):
     """A command that could not be confined is not run at all, and that is said."""
     return {'command': ' '.join(map(str, argv)), 'argv': list(map(str, argv)), 'status': 'error', 'code': None,
@@ -847,6 +891,8 @@ def _outcome(result):
             return 'contrôle interrompu par la limite, sans conclusion'
         return 'vérification incomplète, ' + cut_text(result)
     if collected_only(result):
+        if count := collection_proved(result):
+            return f'collecte demandee reussie (code 0, {count} trouves), tests non executes'
         if status not in ('ready', 'passed'):
             return 'échec de la collecte préalable, tests non exécutés'
         count = result.get('collected')
@@ -4346,13 +4392,23 @@ class Orchestrator:
                 return run['tests']['results']
             return [not_run(argv, tool, exc) for argv, tool in [*((c, None) for c in commands), *tools]] + deferred
 
+    def _requested_collections(self, run):
+        if not run.get('framing_id'):
+            return []
+        try:
+            frame = self._framing(run['framing_id'])
+            return (requested_collections(self._wish(run), frame['payload'].get('acceptance'), frame['payload'].get('exclusions', ()))
+                    if frame['decision'] == 'approved' else [])
+        except (ValueError, KeyError, TypeError, StopIteration):
+            return []
+
     def _asked(self, run, commands):
         """Commands asked for by the agents and not already planned, with the project's own Python."""
         mine = next((argv[0] for argv in commands if 'python' in Path(argv[0]).stem.lower()), None) or next(
             (str(p) for p in (Path(run['root']) / d / 'Scripts/python.exe' for d in ('.venv', 'venv')) if p.is_file()), 'python')
         found = []
         policy = self._tool_policy(run)
-        for argv in asked_commands(self.runs.steps(run['id'])):
+        for argv in [*self._requested_collections(run), *asked_commands(self.runs.steps(run['id']))]:
             if not self._allowed_argv(run, argv, policy):
                 self.runs.event(run['id'], f"Vérification non lancée : {argv[0]} non autorisé pour ce projet.")
                 continue
@@ -4510,6 +4566,7 @@ class Orchestrator:
         recorded = run['tests'] or {}
         if again is None and recorded.get('reprise') and recorded.get('commit') == run['head_sha']:
             self.runs.event(run['id'], f'Reprise de la vérification : tout est relancé, {self._moved(run)}.')
+        requested = {tuple(argv[1:]) for argv in self._requested_collections(run)}
         asked = self._asked(run, commands)
         beyond = self._complement(run, folder, [*commands, *(argv for argv, _ in asked)])
         asked, repeated = _without_repeats(commands, [*asked, *((argv, None) for argv in beyond)])
@@ -4553,6 +4610,8 @@ class Orchestrator:
                 row = {**result, 'command': ' '.join(argv), 'argv': words,
                        **({'essais': trials + result.get('essais', [])} if trials else {}),
                        **({'partial': True} if partial or targeted else {})}
+                if tuple(words[1:]) in requested and pytest_head(words):
+                    row['criterion_collection'] = True
                 results.append({**row, **_stamps(row, run['head_sha'], box, _automatic(run) and not partial)})
                 break
         for argv, url in asked:
@@ -4562,6 +4621,7 @@ class Orchestrator:
             if again is not None and ' '.join(argv) not in again:
                 continue
             self.runs.event(run['id'], (
+                'Collecte expresse demandee et confirmee par vous : ' if tuple(argv[1:]) in requested and pytest_head(argv) else
                 'Tests ajoutés à votre commande, qui ne couvre pas tous les fichiers modifiés : ' if argv in beyond else
                 'Vérification demandée par une IA sur une copie isolée : ') + ' '.join(argv)[:300])
             result = self._sure(run, folder, argv, control, watch, box=box)
@@ -4572,6 +4632,8 @@ class Orchestrator:
             elif result['status'] == 'failed' and result.get('failed') and not result.get('incomplet'):      # it was never measured before the mission: compared now
                 self._tell_apart(run, result, argv, {}, control, watch)
             row = {**result, 'command': ' '.join(argv), 'argv': argv, 'asked': True}
+            if tuple(argv[1:]) in requested and pytest_head(argv):
+                row['criterion_collection'] = True
             results.append({**row, **_stamps(row, run['head_sha'], box, False)})
         # A tool runs only when the mission changed files it can check; on the verification alone, its result is kept.
         if not tools or again is not None:
@@ -6152,7 +6214,7 @@ class Orchestrator:
         """Interrupted, incomplete or explicitly contradictory test success: no proof, no defect to pay for."""
         return [r for r in (run['tests'] or {}).get('results', [])
                 if not r.get('tool') and (r.get('incomplet') or r.get('git_setup_blocked') or timed_out(r) and not slower(r)
-                    or r['status'] == 'passed' and not verification_finished(r))]
+                    or r['status'] == 'passed' and not verification_finished(r) and not collection_proved(r))]
 
     @staticmethod
     def _recheck_candidates(run):
@@ -6234,7 +6296,7 @@ class Orchestrator:
         ours = {f.replace('\\', '/').lower() for step in run['plan'] or [] for f in step.get('files') or []}
         said, missing = [], []
         for r in (run['tests'] or {}).get('results', []):
-            if r['status'] == 'passed' and verification_finished(r):
+            if r['status'] == 'passed' and (verification_finished(r) or collection_proved(r)):
                 continue
             name = r.get('tool') or clip(re.sub(r'^.*[\\/]([^\\/ ]+)\.exe\b', r'\1', r['command']), 90)
             names = r.get('deja_avant') or []
@@ -7238,7 +7300,7 @@ class Orchestrator:
         results = tests.get('results')
         if tests.get('commit', run['head_sha']) != run['head_sha'] or not isinstance(results, list):
             return 'aucun résultat enregistré pour cette version.'
-        mine = [r for r in results if not r.get('tool')]
+        mine = [r for r in results if not r.get('tool') and not collection_proved(r)]
         if run['head_sha'] == run['base_sha'] and not mine:
             return 'non relancés, aucun fichier n’a changé.'
         if not any(launched(r) for r in mine):

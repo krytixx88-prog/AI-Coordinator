@@ -27,6 +27,8 @@
 
 ## Derniers résultats acquis — pas le verdict de la fusion
 
+- G1.6/G1.7 : perte du critere de collecte de la mission FICSIT reproduite sur le point d'entree, commande litterale approuvee conservee distinctement des tests executes. Deux reserves de consentement Codex reproduites/corrigees, 67 tests verts, dernier avis favorable ; vrai cadrage et preuve MXC reconnus, pas de nouveau verdict de mission. Voir VALIDATION_V1.
+
 - 2 janvier, controle croise reel S4 : Claude `9de61da`, oracle sur Python installe/venv reellement presents, Codex relit puis deux reserves reproduites et corrigees ; 41 controles verts et dernier avis favorable. Collecte FICSIT exacte avant/apres dans MXC : 2 erreurs a zero, 1 717 collectes. Mission non integree faute de controleur avance distinct. Voir VALIDATION_V1. Trois appels Codex, 0 EUR rapporte ; pas de nouvelle qualification globale.
 
 - Revue utilisateur du 2 janvier : `e18bee2` : 15/15 chantiers et 4/4 premières priorités retrouvés depuis les sources réelles de FICSIT, après réouverture ; cinq axes AI Coordinator documentés, quatre étapes confirmées inchangées. Projet à 960×640 : demande et priorité visibles ; outils locaux distincts, opérations sans Git orientées diagnostic/tri ; quotas inconnus et révisions des preuves explicités. Cadrage en panne et réserve de contrôle distingués. Voir VALIDATION_V1.
