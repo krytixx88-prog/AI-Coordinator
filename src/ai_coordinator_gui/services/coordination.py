@@ -1042,6 +1042,15 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
         if action_id == "tests":
             commands = self.commands(project_id, root)
             if commands == "auto":
+                detected, error = CoordinationService._auto_test_detection(root)
+                if detected:
+                    return "outil", {"status": "inconnu", "raison":
+                        "Tests détectés : le coordinateur choisira leur périmètre pendant une mission. "
+                        "Aucun test lancé. Pour un essai ponctuel, choisissez un contrôle ciblé dans Vérifications.",
+                        "commandes_detectees": detected}
+                if error:
+                    return "outil", {"status": "inconnu", "raison":
+                        "Détection des tests indisponible : aucun test lancé, périmètre non établi."}
                 technologies = set(self.technologies(root))
                 if technologies.intersection({"gradle", "maven"}):
                     build = "Gradle" if "gradle" in technologies else "Maven"
@@ -1301,6 +1310,16 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
     def _measurement_key(project_id: str, root: str) -> str:
         return json.dumps([project_id, CoordinationService._measurement_root(root)], ensure_ascii=False)
 
+    @staticmethod
+    def _auto_test_detection(root: str) -> tuple[str, bool]:
+        """Read only: candidate commands, not approval, launch, collection or proof."""
+        from orchestrator import detect_commands
+        try:
+            detected = detect_commands(root)
+            return " && ".join(CoordinationService._join(a) for a in detected), False
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+            return "", True
+
     def checks(self, project_id: str | None, root: str) -> dict:
         """Tests du projet, révision et périmètre exact de la dernière mesure."""
         measures = self._read("mesures.json") if project_id else {}
@@ -1314,8 +1333,11 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
             expected = self.parse_commands(commands)
         except (ValueError, TypeError):
             expected = []
-        match = actual == expected if actual is not None and expected else None
-        return {"commands": commands, "measure": measure, "commit": commit, "branch": branch,
+        automatic = expected == [["auto"]]
+        detected, detection_error = CoordinationService._auto_test_detection(root) if automatic else ("", False)
+        # A sentinel is not a measured command; a historical explicit command stays historical.
+        match = actual == expected if actual is not None and expected and not (automatic and actual == expected) else None
+        return {"commands": commands, "automatic": automatic, "detected_commands": detected, "detection_error": detection_error, "measure": measure, "commit": commit, "branch": branch,
                 "current": bool(commit and isinstance(measure, dict) and measure.get("commit") == commit),
                 "commands_match": match, "scope_match": scope_match,
                 "approved": project_id in self._read("verifications.json")}
@@ -2044,6 +2066,8 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
         parsed = self.parse_commands(commands)
         if not parsed:
             raise ValueError("Aucune commande de tests indiquée.")
+        if ["auto"] in parsed:
+            raise ValueError("Le mode automatique sélectionne les tests en mission. Pour un essai ponctuel, choisissez une commande ciblée.")
         self._check_tool_commands(project_id, parsed, explicit=explicit)
         self._reflection.clear()
         self.refresh_history(root)

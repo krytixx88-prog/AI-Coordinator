@@ -267,6 +267,17 @@ class QualityView(QWidget):
         card.addWidget(self.tests_details)
         # Le coordinateur choisit et adapte les tests ; cette commande ne sert qu'au dépannage
         self.tests_diagnostic = DisclosureRow("Diagnostic avancé", show_top_hairline=False)
+        self.tests_detected_label = QLabel("Commandes détectées (aperçu en lecture seule, non exécutées)")
+        self.tests_detected_label.setWordWrap(True)
+        self.tests_detected_label.setProperty("role", "subtitle")
+        self.tests_detected = QPlainTextEdit()
+        self.tests_detected.setReadOnly(True)
+        self.tests_detected.setMaximumHeight(76)
+        self.tests_detected.setAccessibleName("Commandes détectées en lecture seule")
+        self.tests_diagnostic.body_layout.addWidget(self.tests_detected_label)
+        self.tests_diagnostic.body_layout.addWidget(self.tests_detected)
+        self.tests_detected_label.hide()
+        self.tests_detected.hide()
         self.tests_diagnostic.body_layout.addWidget(self.tests_edit)
         self.tests_diagnostic.body_layout.addWidget(self.tests_save_btn, 0, Qt.AlignmentFlag.AlignLeft)
         self.tests_save_feedback = QLabel("")
@@ -275,10 +286,11 @@ class QualityView(QWidget):
         self.tests_save_feedback.hide()
         self.tests_diagnostic.body_layout.addWidget(self.tests_save_feedback)
         card.addWidget(self.tests_diagnostic)
+        self.tests_edit.textChanged.connect(self._refresh_test_controls)
         layout.addWidget(self.tests_card)
 
         # Contrôles programmés, facultatifs : masqués tant qu'ils ne sont pas configurés
-        self.optional = QLabel("Contrôles programmés : facultatifs et non configurés. Les tests ci-dessus suffisent "
+        self.optional = QLabel("Contrôles programmés : facultatifs et non configurés. Le coordinateur choisit les vérifications "
                                "aux missions.")
         self.optional.setProperty("role", "muted")
         self.optional.setWordWrap(True)
@@ -293,7 +305,7 @@ class QualityView(QWidget):
 
         # Ce moteur lançait ses commandes sans enceinte, dans le vrai dossier : l'historique se lit, rien ne se lance
         closed = QLabel("Historique de l'ancien moteur de vérification, en lecture seule. Pour vérifier le projet, utilisez "
-                        "« Lancer maintenant » ci-dessus : les tests tournent sur une copie.")
+                        "un contrôle ci-dessus : les tests tournent sur une copie.")
         closed.setProperty("role", "muted")
         closed.setWordWrap(True)
         layout.addWidget(closed)
@@ -567,13 +579,26 @@ class QualityView(QWidget):
             self._refresh_test_controls()
             return
         checks = service.checks(project.coordination_id, project.root_path)
-        known, self._branch = checks["commands"] != "auto", checks["branch"]
-        self._update_test_editor(checks["commands"] if known else "")
-        self.tests_edit.setPlaceholderText("Commande de tests, par exemple : python -m pytest -q")
-        self.tests_state.setText(
-            "Ces commandes sont lancées dans les missions. Un outil peut demander votre accord." if checks["approved"] and known else
-            "Reconnus dans le projet. Le coordinateur les lancera dans les missions que vous confirmez." if known else
-            "Aucun test reconnu. Une mission lancera ceux qu'elle aura créés.")
+        automatic, self._branch = checks.get("automatic", checks["commands"] == "auto"), checks["branch"]
+        known = bool(checks["commands"]) and not automatic
+        self._update_test_editor(checks["commands"])
+        self.tests_edit.setPlaceholderText("auto pour les missions, ou une commande de test ciblée")
+        detected = checks.get("detected_commands", "") if automatic else ""
+        self.tests_detected.setPlainText(detected)
+        self.tests_detected_label.setVisible(bool(detected))
+        self.tests_detected.setVisible(bool(detected))
+        if automatic:
+            state = ("Tests détectés. Le coordinateur sélectionnera les vérifications adaptées en mission."
+                     if detected else "Détection indisponible : le périmètre des tests n’est pas établi."
+                     if checks.get("detection_error") else
+                     "Aucun test reconnu pour l’instant. Une mission pourra détecter les tests qu’elle aura créés.")
+        elif known:
+            state = ("Ces commandes sont lancées dans les missions. Un outil peut demander votre accord."
+                     if checks["approved"] else
+                     "Reconnus dans le projet. Le coordinateur les lancera dans les missions que vous confirmez.")
+        else:
+            state = "Aucune commande de tests renseignée. Choisissez un contrôle si nécessaire."
+        self.tests_state.setText(state)
         measure = checks["measure"]
         finding = check_finding(checks)
         running_here = self._tests.busy() and self._test_owner == self._test_scope() and self._test_owner is not None
@@ -599,7 +624,8 @@ class QualityView(QWidget):
                 elif reason.startswith("Dernière mesure sur"):
                     reason = "la dernière mesure ne correspond pas à l'état actuel"
                 text = f"Non vérifié actuellement : {reason[:1].lower() + reason[1:]}."
-                text += " Vérification en cours." if running_here else " Lancez les vérifications."
+                text += (" Vérification en cours." if running_here else
+                         " Choisissez un contrôle ciblé." if automatic else " Lancez les vérifications.")
                 if finding["etat"] == STALE:
                     text += " Ancien résultat dans les détails."
             if isinstance(measure, dict) and type(measure.get("at")) in (int, float):
@@ -703,8 +729,10 @@ class QualityView(QWidget):
         if project is None or owner is None or self._tests.busy():
             return
         text = self.tests_edit.toPlainText().strip()
-        if not text:
-            self._test_feedback = (owner, "Aucun test reconnu dans ce projet : rien à lancer.")
+        if not text or text == "auto":
+            self.tests_diagnostic.set_expanded(True)
+            self._test_feedback = (owner, "Aucune vérification lancée. Choisissez une commande ciblée pour un essai ponctuel. "
+                                   "Le mode automatique sélectionne les tests en mission.")
             self._tick()
             return
         key = self._vm.coordination_project_id(project.project_id)
@@ -763,6 +791,11 @@ class QualityView(QWidget):
         self.tests_edit.setEnabled(scope is not None and not active_here)
         self.tests_save_btn.setEnabled(scope is not None and not active_here)
         self.tests_run_btn.setEnabled(scope is not None and not busy)
+        explicit = self.tests_edit.toPlainText().strip() not in ("", "auto")
+        self.tests_run_btn.setText("Lancer maintenant" if explicit else "Choisir un contrôle")
+        self.tests_run_btn.setToolTip(
+            "Valide la commande et lance un essai ponctuel sur une copie, sans IA. Aucun refus d’outil n’est contourné et aucune autorisation d’outil n’est accordée aux missions."
+            if explicit else "Ouvre le choix de contrôle et les commandes détectées, sans lancer de tests.")
         self.tests_stop_btn.setVisible(active_here)
         self.tests_stop_btn.setEnabled(active_here and self._doing != "Arrêt des tests")
 
