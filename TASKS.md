@@ -27,6 +27,8 @@
 
 ## Derniers résultats acquis — pas le verdict de la fusion
 
+- Cadrage réel `9fbdca8f` : 7B→9B, relais effectivement déclenché, 5 appels 0 €, 71,30 s, aucun lot après nouvelle insuffisance de preuves. Consigne par lot corrigée (4 contradictions→0, 174 tests verts), budget inchangé ; dernier essai distinct sur nouvelle révision avant qualification globale.
+
 - Cadrage réel rapport `85035a3a` : 4 appels Ollama gratuits, 62,88 s, 3 notes sémantiques rejetées malgré collecte exacte, aucun lot ni lancement. Relais D66 local borné à une autre révision admissible de même niveau et aux lots rejetés si nécessaire, 22 tests ciblés, 257 voisins, 14 contrôles finaux ; à éprouver réellement sans abonnement.
 
 - Attribution anticipative gratuite strict : pour un lot simple testé, le choix réel simulé sur les offres observées laisse désormais DeepSeek Free niveau 1 écrire et Ollama niveau 2 contrôler indépendamment, plutôt que consommer le seul relecteur. 16 tests ciblés, 209 passages voisins ; aucune inférence ni preuve de mission livrée. Cadrage réel rapport à éprouver, sans frais ni baisse de niveau.

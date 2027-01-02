@@ -1327,8 +1327,23 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
         explicit_note_rule = ('\nFor each requested code/test source in this request, write an actual factual note '
                               'with its exact S-id in the note, describing the relevant code or test. '
                               'Never put an S-id alone or a list of ids in requirements or any factual note.')
+        # Preserve the old worst-case split budget, not the contradictory
+        # instruction to cite globally named IDs absent from this chunk.
+        chunk_budget_rules = chunk_rules
         if named_ids:
-            chunk_rules += explicit_note_rule + ' Requested source ids: ' + ', '.join(sorted(named_ids)) + '.'
+            chunk_budget_rules += explicit_note_rule + ' Requested source ids: ' + ', '.join(sorted(named_ids)) + '.'
+
+        def chunk_prompt(chunk_evidence):
+            required = sorted(named_ids & chunk_evidence.keys())
+            if required:
+                return (chunk_rules + '\nIn sources cite exact keys from this chunk, not paths. Required code/test IDs in this chunk: '
+                        + ', '.join(required) + '. For each required ID, cite it and write a factual note on visible code/tests, '
+                        'never a bare ID. If evidence is unavailable, declare missing_sources. Other notes may be empty; '
+                        'never infer outside this chunk.')
+            return (chunk_rules + '\nThe sources array must contain the exact keys of the sources object, '
+                    'not paths or source text. Cite at least one key for any notes; '
+                    'if nothing is relevant, leave all note arrays empty.')
+
         semantic_failed = []
         relay_calls = 0
         local_semantic_relay = None
@@ -1375,7 +1390,7 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
         }
         if named_chain:
             overhead_base['original_goal_context'] = idea
-        chunk_data_budget = max(MIN_CHUNK_CHARS, target_chars - len(chunk_rules)
+        chunk_data_budget = max(MIN_CHUNK_CHARS, target_chars - len(chunk_budget_rules)
                                 - len(json.dumps(overhead_base, ensure_ascii=False)) - 200)
         chunks = _split_evidence(evidence, chunk_data_budget)
         # The cap is a per-invocation budget for new top-level analyses, not
@@ -1393,11 +1408,12 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
         # This is not a cache of raw/rejected model replies. The request fingerprint
         # binds valid structured notes to the entire input, rules, policy and budget.
         # The S3a advisory is used for the final framing, not for extraction
-        # of chunk notes. Their exact input and CHUNK_RULES are unchanged, so a
-        # pre-S3a valid checkpoint must not require those calls again.
+        # of chunk notes. Keep ordinary checkpoints unchanged; named chunks
+        # have a new prompt contract and must not reuse an old fingerprint.
         extraction_scope_rules = _without_advisory_rules(rules).replace(CHAIN_RULES, '')
         scope = hashlib.sha256(json.dumps(
-            ["cadrage-lots-v1", data, extraction_scope_rules, chunk_rules, CHUNK_SCHEMA, sorted(fields), gratuit, target_chars, max_answer],
+            ["cadrage-lots-v2" if named_ids else "cadrage-lots-v1", data, extraction_scope_rules, chunk_budget_rules,
+             CHUNK_SCHEMA, sorted(fields), gratuit, target_chars, max_answer],
             ensure_ascii=False, sort_keys=True).encode()).hexdigest()
         checkpoint = (Path(store.path).parent / 'reprises' / str(project_id) / f'cadrage-lots-{scope}.json'
                       if re.fullmatch(r'[A-Za-z0-9_-]+', str(project_id)) else None)
@@ -1562,10 +1578,7 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
                         **CHUNK_SCHEMA['properties'],
                         'sources': {'type': 'array', 'items': {
                             'type': 'string', 'enum': list(chunk_evidence)}}}}
-                citation_rule = ('\nThe sources array must contain the exact keys of the sources object, '
-                                 'not paths or source text. Cite at least one key for any notes; '
-                                 'if nothing is relevant, leave all note arrays empty.')
-                parsed = cached if reuse else _send(chunk_rules + citation_rule, body, schema)
+                parsed = cached if reuse else _send(chunk_prompt(chunk_evidence), body, schema)
             except _RejectedAnswer:
                 note_missing(chunk_evidence, idx_label, 'réponse inutilisable')
                 return
@@ -1652,7 +1665,7 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
             # Never retry individual chunks after a full relay was actually sent.
             remaining = []
             for index, (label, chunk_evidence, body, chunk_schema, key) in enumerate(semantic_failed):
-                relay_rules = chunk_rules + '\nCite exactly the source keys and provide substantive notes.'
+                relay_rules = chunk_prompt(chunk_evidence)
                 relay = alternate(relay_rules, body, chunk_schema, semantic=True)
                 answer = relay_send(relay, relay_rules, body, chunk_schema) if relay is not None else None
                 if (not invalid_fields(answer, CHUNK_SCHEMA['required']) and not answer['missing_sources']

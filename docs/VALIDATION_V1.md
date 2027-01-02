@@ -2070,3 +2070,46 @@ quel : une reprise identique aurait répété des échecs. Une nouvelle
 révision justifie une tentative distincte si les ressources gratuites
 restent disponibles. Pas de preuve de compétence réelle du second
 modèle avant cette tentative, pas de qualification opérationnelle annoncée.
+
+## Consigne exacte par lot D66 — 2 janvier 2027, 05 h 15
+
+Nouveau cadrage réel distinct `9fbdca8f-2782-4cc3-bbb1-3e1e0d089ecb`
+sur `c833020` : 71,30 s, 5 appels gratuits (4 rejetés). Ledger 30–33 :
+Ollama qwen2.5-coder:7b niveau 2, trois refus et un inventaire ; ledger
+34 : **relais réel qwen3.5:9b niveau 2**, 14,58 s, 3266 tokens lus,
+68 tokens sortie, premier lot non substantiel rejeté. Arrêt borné
+observé, 0 € mesuré et aucune part inconnue, aucun abonnement. Le relais
+est donc éprouvé réellement, mais les notes ne sont toujours pas
+exploitables. Aucun lot/plan/étape ni lancement ; cadrage initial intact.
+
+Analyse causale circonscrite : le code envoyait la liste globale des IDs
+nommés (S1, S2) à chaque lot, demandait une note pour chacun, tandis que
+le schéma dynamique et les consignes limitaient les citations aux IDs
+présents dans ce lot. En outre, la règle permettait toutes notes vides,
+même pour une source de code explicitement demandée. Capture pure de la
+vraie construction de prompt sur deux sources et cinq lots : quatre
+contradictions, exactement 4/5. Les métadonnées des cadrages réels
+(noms et lots des sources non analysées) permettent d'inférer cette
+contradiction, pas de reconstituer un prompt ou JSON brut non conservé.
+Aucun indice de dépassement syntaxique ou de plafond de sortie du client ;
+le comportement du serveur et la compétence du modèle ne sont pas prouvés.
+
+Correction : première extraction et relais demandent uniquement
+`named_ids ∩ chunk_evidence.keys()`, avec note factuelle et citation
+pour chaque ID nommé visible ou mention de source manquante. Les lots
+non nommés peuvent être vides. Schéma, validation sémantique,
+références, synthèse, découpage et budget conservés. Version de
+checkpoint v2 pour les lots nommés seulement, sans réutiliser une note
+v1 issue de la consigne contradictoire ; notes v2 valides préservées
+et seuls manquants relus lors d'une reprise. Checkpoint ordinaire v1
+inchangé. Mesure pure : cinq consignes initiales raccourcies de 139 à
+143 caractères (environ 46–48 tokens estimés), trois de relais de
+14 à 18 caractères, cinq lots inchangés.
+
+Un test rouge (4 contradictions) puis six réussites dédiées ;
+174/174 contrôles voisins natifs en 27,70 s. Faux répondant qui ne donne
+une note que si la consigne est cohérente : plan exact simple niveau 1
+et références exactes obtenus ; notes vides et références étrangères
+restent refusées. Contrôle indépendant favorable. Aucun appel de modèle
+pour ce lot. Une tentative réelle distincte sur la révision corrigée
+est justifiée par ce défaut de consigne, sans garantir le résultat.
