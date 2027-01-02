@@ -187,3 +187,18 @@ def test_quota_text_change_does_not_remove_existing_overage_margin():
     assert state.state=='quota' and state.paid_credits is True and '95 % utilisé' in state.quota
     state=CodexAgent.read_limits({'rateLimits':{'primary':{'windowDurationMins':300,'usedPercent':95,'resetsAt':now+1000},'credits':{'hasCredits':True,'unlimited':False}}})
     assert state.state=='quota' and '95 % utilisé' in state.quota
+
+
+@pytest.mark.parametrize("command, expected", [
+    ("pytest --deselect a::b", True), ("python -m pytest -q", True),
+    ("echo pytest", False), ("python -c pytest", False), ("python script.py -m pytest", False),
+])
+def test_legacy_pytest_count_is_report_only_and_never_promoted_to_current_proof(command, expected):
+    from ai_coordinator_gui.views.quality_view import _legacy_test_summary, _test_summary
+    row = {"command": command, "status": "passed", "output": "5 passed, 2 skipped in 3.0s"}
+    text, conflict = _legacy_test_summary(row)
+    assert bool(text) == expected and not conflict
+    assert _test_summary(row) == ("", False)
+    if expected:
+        assert "5 r\u00e9ussis" in text and "code non renseign\u00e9" in text
+    assert _legacy_test_summary(row | {"argv": ["echo", "pytest"]}) == ("", False)

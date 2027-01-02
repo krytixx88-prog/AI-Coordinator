@@ -73,3 +73,8 @@ def test_confirmed_collection_is_executed_before_reviewer_without_agent_request(
 ])
 def test_any_conflicting_approved_criterion_or_exclusion_vetoes_collection(criteria, exclusions):
     assert orchestrator.requested_collections(IDEA, criteria, exclusions) == []
+
+
+def test_no_saved_frame_store_never_authorises_supplemental_collection():
+    engine=object.__new__(orchestrator.Orchestrator)
+    assert engine._requested_collections({"framing_id": "unavailable"}) == []

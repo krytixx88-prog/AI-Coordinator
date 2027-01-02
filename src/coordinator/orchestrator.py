@@ -4393,8 +4393,8 @@ class Orchestrator:
             return [not_run(argv, tool, exc) for argv, tool in [*((c, None) for c in commands), *tools]] + deferred
 
     def _requested_collections(self, run):
-        if not run.get('framing_id'):
-            return []
+        if not run.get('framing_id') or getattr(self, 'store', None) is None:
+            return []             # absent source: no authorised supplemental verification
         try:
             frame = self._framing(run['framing_id'])
             return (requested_collections(self._wish(run), frame['payload'].get('acceptance'), frame['payload'].get('exclusions', ()))

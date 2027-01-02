@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import shlex
 import time
 from typing import Any
 
@@ -113,6 +114,29 @@ def _test_summary(result: dict) -> tuple[str, bool]:
              "unexpected successes": "réussites inattendues"}
     facts = [f"{n} {words[key.strip()]}" for key, n in counts if key.strip() in words]
     return f"{count} test{plural} recensé{plural}" + (" · " + ", ".join(facts) if facts else ""), False
+
+
+def _legacy_test_summary(result: dict) -> tuple[str, bool]:
+    """Only for the detail view: an old row may have the summary but no argv/code."""
+    from orchestrator import TOTAL, tally, verification_finished
+
+    if result.get("argv") is not None or result.get("code") is not None or result.get("tool") or not verification_finished(result):
+        return "", False
+    try:
+        words = [w.strip(chr(34)).strip(chr(39)) for w in shlex.split(result.get("command") or "", posix=False)]
+    except ValueError:
+        return "", False
+    if _test_runner(words) != "pytest":
+        return "", False
+    totals = TOTAL.findall(str(result.get("output") or ""))
+    if not totals:
+        return "", False
+    failed = any(int(n) for n, word in re.findall(r"(\d+) (\w+)", totals[-1]) if word in ("failed", "error", "errors"))
+    passed = result["status"] == "passed"
+    if failed == passed or (passed and result.get("failed")):
+        return "", True
+    said, _, _ = tally(result)
+    return (f"R\u00e9sum\u00e9 enregistr\u00e9 (ancien format, code non renseign\u00e9) : {said}" if said else ""), False
 
 
 def _measurement_summary(measure: dict | None) -> tuple[str, bool]:
@@ -621,6 +645,8 @@ class QualityView(QWidget):
             for result in rows:
                 _, left_out, why = tally(result)
                 said, conflict = _test_summary(result)
+                if not said and not conflict:
+                    said, conflict = _legacy_test_summary(result)
                 if conflict:
                     state, tone = "Vérification non établie : statut et résumé contradictoires", "status_wait"
                 elif scope_complete and verification_finished(result):

@@ -27,6 +27,8 @@
 
 ## Derniers résultats acquis — pas le verdict de la fusion
 
+- Run Windows #231, `141422c` : 43 echecs et 1 erreur ; causes communes reproduites et corrigees, 107 controles cibles verts en 22,29 s (pas de suite globale relancee). Reuse des preuves non affectees ; suite globale desormais uniquement sur decision explicite de Guillaume. Voir VALIDATION_V1.
+
 - G1.6/G1.7 : perte du critere de collecte de la mission FICSIT reproduite sur le point d'entree, commande litterale approuvee conservee distinctement des tests executes. Deux reserves de consentement Codex reproduites/corrigees, 67 tests verts, dernier avis favorable ; vrai cadrage et preuve MXC reconnus, pas de nouveau verdict de mission. Voir VALIDATION_V1.
 
 - 2 janvier, controle croise reel S4 : Claude `9de61da`, oracle sur Python installe/venv reellement presents, Codex relit puis deux reserves reproduites et corrigees ; 41 controles verts et dernier avis favorable. Collecte FICSIT exacte avant/apres dans MXC : 2 erreurs a zero, 1 717 collectes. Mission non integree faute de controleur avance distinct. Voir VALIDATION_V1. Trois appels Codex, 0 EUR rapporte ; pas de nouvelle qualification globale.
