@@ -541,8 +541,16 @@ def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None,
                 source_budget = max(source_budget, min(30000, int(expanded * 0.55)))
         rule_budget = min(2000, max(500, source_budget // 5))
         code_budget = max(0, source_budget - rule_budget)
+        # The source collection is not a single provider request. For a local
+        # adapter with an explicit context envelope, the framing engine can
+        # split exact sources into bounded, resumable calls. Do not lose a
+        # named test merely because its predecessor filled the initial prompt.
+        # Keep the existing 30k aggregate reading cap and the same per-call
+        # provider context, rules reserve and ordinary document cap.
+        if local_budget is not None and type(base) is int and type(ceiling) is int and 0 < base <= ceiling:
+            code_budget = 30000 - rule_budget
         named = collect_named_code_sources(root, revision, mentions, max_chars=code_budget)
-        document_budget = source_budget - code_budget + named['budget_reste']
+        document_budget = min(source_budget, rule_budget + named['budget_reste'])
     # The survey is distinct from full source transmission. Avoid sending
     # already covered structural rows twice, but don't exclude an incomplete
     # survey from the existing source collection. A named correction reserves
@@ -591,7 +599,8 @@ def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None,
                 _AgentProvider(selected.lighter() if light else selected.written_once(), folder, cancel, measures, watch, voeu,
                                explicit_sources=ciblee),
                 parent_id=parent_id, gratuit=voeu, repair=True, tools=tools, method=method, on_rejected=rejected,
-                snapshot={'revision': revision, 'files': files, 'absent': absent}, partie=partie),
+                snapshot={'revision': revision, 'files': files, 'absent': absent}, partie=partie,
+                require_complete_sources=ciblee),
             cancel, select=lambda excluded: choisir(excluded).agent,
             refus=_refus(pool, voeu, level=niveau_selection))
     if manifest is not None:

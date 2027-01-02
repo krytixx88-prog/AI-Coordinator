@@ -564,3 +564,71 @@ def test_generic_empty_framing_relays_to_other_agent(world):
     key, agent = reflect(world.store, world.project, world.root, _EXPLICIT_WORK, chosen(world, agents))
     assert agent == "relais" and [a.calls for a in agents] == [["frame"], [], ["frame"]]
     assert [f["id"] for f in world.store.framings(world.project)] == [key]
+
+@pytest.mark.parametrize('bad', [None, 'absent', 'oversize', 'secret'])
+def test_local_explicit_sources_are_collected_across_bounded_chunks(world, bad):
+    from collections import defaultdict
+    import re
+    from framing import CHUNK_SCHEMA
+    from test_orchestrator import sh
+    targets = {'src/core/tableaux.py': '#' + 'x' * 4713 + '\n',
+               'tests/test_tableaux.py': '#' + 'y' * 3436 + '\n'}
+    if bad == 'absent':
+        targets.pop('tests/test_tableaux.py')
+    elif bad == 'oversize':
+        targets['tests/test_tableaux.py'] = '#' + 'y' * 26000 + '\n'
+    elif bad == 'secret':
+        targets['tests/test_tableaux.py'] = 'api_key = "sk-' + 'f' * 48 + '"\n'
+    for name, content in targets.items():
+        path = world.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding='utf-8')
+    sh(world.root, 'add', '--', *targets)
+    sh(world.root, 'commit', '-m', 'bounded code')
+    seen, pieces = [], defaultdict(list)
+    class Local(Scripted):
+        local = True
+        def context_budget(self, mode=None):
+            return {'max_input_chars': 6000, 'num_ctx': 4096, 'max_num_ctx': 6144}
+    def respond(cwd, prompt):
+        body = json.loads(prompt.rsplit('--- DONN\u00c9ES ---\n', 1)[1])
+        seen.append((prompt, body))
+        if 'chunk' in body:
+            for k, v in body['sources'].items():
+                pieces[v['reference']].append(re.sub(r'^\[partie \d+/\d+\]\n', '', v['text']))
+            return {k: list(body['sources']) if k == 'sources' else [] for k in CHUNK_SCHEMA['required']}
+        payload = {f: [] for f in Store.FRAMING_FIELDS + ('proposal','critique','choices','method')}
+        return payload | {'objective': 'Corriger le calcul', 'sources': list(body.get('sources_index', {})),
+                          'acceptance': ['35 attendu'], 'lots': ['Corriger et tester.'],
+                          'etapes': ['1 | simple | src/core/tableaux.py, tests/test_tableaux.py | -']}
+    local = Local('local-cadre', frame=respond)
+    pool = AgentPool(world.tmp / 'explicit-chunks-agents.json', [local])
+    pool.set_coordinator(local.id)
+    reflect(world.store, world.project, world.root,
+            'Corriger seulement src/core/tableaux.py et tests/test_tableaux.py, tests/test_tableaux.py et tester.',
+            pool, method={'text':'Règles actives', 'items': []})
+    assert seen and all('[Fichiers locaux autoris\u00e9s transmis comme contexte :]' in p for p,_ in seen)
+    payload = world.store.framings(world.project)[-1]['payload']
+    code = {ref.split(':', 1)[1]: ''.join(parts) for ref, parts in pieces.items() if ':' in ref}
+    assert code['src/core/tableaux.py'] == targets['src/core/tableaux.py']
+    if bad is None:
+        assert code['tests/test_tableaux.py'] == targets['tests/test_tableaux.py']
+        assert not any('source explicite' in m for m in payload['missing_sources'])
+        assert payload['lots'] == ['Corriger et tester.']
+    else:
+        assert 'tests/test_tableaux.py' not in code
+        assert any('tests/test_tableaux.py' in m for m in payload['missing_sources'])
+        assert not payload['lots']
+    assert world.store.missions(world.project) == []
+
+@pytest.mark.parametrize('strict', [False, True])
+def test_direct_framing_missing_named_evidence_cannot_submit_a_plan(project, strict):
+    store, pid = project
+    analyze(store, pid, 'Corriger le calcul', {'source':'Code existant'}, ['test absent'],
+            lambda *_: response(sources=['S1'], lots=['Corriger le calcul.']),
+            require_complete_sources=strict)
+    payload = store.framings(pid)[-1]['payload']
+    assert payload['sources'] == ['source']
+    assert payload['missing_sources'] == ['test absent']
+    assert payload['lots'] == ([] if strict else ['Corriger le calcul.'])
+    assert store.missions(pid) == []

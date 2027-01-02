@@ -1078,7 +1078,7 @@ def _consolidate_fallback(idea, extracted, fields, missing, refs, chunk_count, *
     return payload
 
 
-def analyze(store, project_id, idea, sources, missing_sources, provider, *, parent_id=None, repair=False, catalogue=None, snapshot=None, tools=None, method=None, gratuit=None, on_rejected=None, compact_rules=None, max_input_chars=None, chunk_sources=None, partie=None):
+def analyze(store, project_id, idea, sources, missing_sources, provider, *, parent_id=None, repair=False, catalogue=None, snapshot=None, tools=None, method=None, gratuit=None, on_rejected=None, compact_rules=None, max_input_chars=None, chunk_sources=None, partie=None, require_complete_sources=False):
     """One provider call by default; optional single field-shape repair. No mission creation.
     sources maps immutable source references to relevant text supplied by caller.
     provider is a callable accepting (rules, serialized_data), returning JSON text.
@@ -1559,7 +1559,7 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
         disk_note = 'Point de reprise sur disque indisponible : la conservation après fermeture n’est pas garantie.'
         local_notes = [disk_note] if disk_problem else []
         deduped['assumptions'].extend(local_notes)
-        if failed_chunks or deduped['missing_sources']:
+        if failed_chunks or deduped['missing_sources'] or (require_complete_sources and missing):
             return _consolidate_fallback(idea, deduped, fields, missing, refs, len(chunks),
                                          reason='certains lots ou leurs preuves sont incomplets', incomplete=True)
         marker = f'Analyse réalisée en {len(chunks)} lots bornés puis consolidée pour respecter le contexte local.'
@@ -1745,6 +1745,16 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
         raise ValueError('La réponse de l’IA est incomplète. Ne renvoyez pas la même demande telle quelle. Détail : ' + error)
     if snapshot is not None:
         cite_files(payload, refs, snapshot)
+    if require_complete_sources and (missing or payload['missing_sources']) and payload['lots']:
+        # A proposed repair of explicitly requested files is not an executable
+        # plan unless all the requested evidence was available and analysed.
+        if 'proposal' in payload:
+            payload['proposal'] += [f'Travail à vérifier après lecture des sources : {lot}' for lot in payload['lots']]
+        payload['assumptions'].append('Sources explicites incomplètes : aucun lot exécutable proposé.')
+        payload['lots'] = []
+        for field in ('etapes', 'coverage'):
+            if field in payload:
+                payload[field] = []
     from workspace import action_of
     action = action_of(idea)
     # Une réponse de clarification ne transforme pas l'étude en exécution.
