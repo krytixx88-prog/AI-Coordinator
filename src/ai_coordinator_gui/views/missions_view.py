@@ -324,11 +324,11 @@ class MissionsView(QWidget):
         for caption in GROUPS:
             card = QFrame()
             card.setObjectName("Card")
-            column = QVBoxLayout(card)
-            column.setContentsMargins(12, 8, 12, 8)
+            column = QHBoxLayout(card)
+            column.setContentsMargins(10, 5, 10, 5)
             column.setSpacing(4)
             column.addWidget(label(caption, "subtitle"))
-            self.counts[caption] = label("0", "pageTitle")
+            self.counts[caption] = label("0", "cardTitle")
             column.addWidget(self.counts[caption])
             numbers.addWidget(card, 1)
         layout.addWidget(self.numbers)
@@ -343,7 +343,7 @@ class MissionsView(QWidget):
         self.content.setObjectName("MissionCard")
         body = QVBoxLayout(self.content)
         body.setContentsMargins(12, 12, 12, 12)
-        body.setSpacing(12)
+        body.setSpacing(8)
         top = QHBoxLayout()
         self.number, self.state = label("", "eyebrow"), QLabel()
         top.addWidget(self.number, 1)
@@ -371,12 +371,14 @@ class MissionsView(QWidget):
         self.now_text.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         said.addWidget(self.now_title)
         said.addWidget(self.now_text)
+        self.now_action = label("", "cardTitle")
+        said.addWidget(self.now_action)
         self.now_more, self.now_whole = DisclosureRow("Message complet"), fait("", "subtitle")
         self.now_more.body_layout.addWidget(self.now_whole)
         self.now_more.hide()
         said.addWidget(self.now_more)
-        self.choices = QWidget()      # mission arrêtée : les points, le conseil, puis ce que chaque bouton entraîne
-        self.choices_layout = QVBoxLayout(self.choices)
+        self.choices = DisclosureRow("Motifs et conséquences des choix", show_top_hairline=False)      # mission arrêtée : les points, le conseil, puis ce que chaque bouton entraîne
+        self.choices_layout = self.choices.body_layout
         self.choices_layout.setContentsMargins(0, 4, 0, 0)
         self.choices_layout.setSpacing(6)
         said.addWidget(self.choices)
@@ -384,10 +386,12 @@ class MissionsView(QWidget):
         line.addLayout(said, 1)
         body.addWidget(self.now)
         self.metrics: dict[str, QLabel] = {}
-        self.metrics["progress"], self.steps_count = label("", "figure"), label("", "subtitle", wrap=False)
-        body.addWidget(self.metrics["progress"])
-        self.progress_scope = label("", "subtitle")      # le périmètre du pourcentage, jamais un pourcentage seul
-        body.addWidget(self.progress_scope)
+        self.metrics["progress"], self.steps_count = label("", "cardTitle"), label("", "subtitle", wrap=False)
+        self.progress_scope = label("", "subtitle")
+        progress_line = QHBoxLayout()
+        progress_line.addWidget(self.metrics["progress"])
+        progress_line.addWidget(self.progress_scope, 1)
+        body.addLayout(progress_line)
         self.bar = QProgressBar()
         self.bar.setTextVisible(False)
         body.addWidget(self.bar)
@@ -395,7 +399,7 @@ class MissionsView(QWidget):
         metrics.setSpacing(16)
         self.cells: dict[str, QWidget] = {}   # chacune n'apparaît que si elle apprend quelque chose
         for key, caption in (("elapsed", "Temps écoulé"), ("left", "Temps restant estimé"),
-                             ("cost", "Coût constaté"), ("action", "Intervention requise")):
+                             ("cost", "Coût constaté")):
             self.cells[key] = QWidget()
             column = QVBoxLayout(self.cells[key])
             column.setContentsMargins(0, 0, 0, 0)
@@ -405,6 +409,8 @@ class MissionsView(QWidget):
             column.addWidget(self.metrics[key])
             column.addStretch()
             metrics.addWidget(self.cells[key], 1)
+        # L’intervention est désormais dans le bandeau, mais reste un indicateur de la fiche.
+        self.cells["action"] = self.metrics["action"] = self.now_action
         self.metrics["left"].setToolTip(
             "Fourchette tirée des étapes déjà faites sur ce projet, avec leur nombre. « Inconnue » et sa raison tant qu'elle serait trop incertaine.")
         self.metrics["elapsed"].setToolTip("Temps de travail de la mission, sans le cadrage ni les pauses.")
@@ -573,7 +579,7 @@ class MissionsView(QWidget):
         self._closed = [r["id"] for r in closed]
         current = sorted((r for r in runs if r["id"] not in self._closed), key=lambda r: r["state"] == "delivered")   # à suivre d'abord
         if not any(r["id"] == self._run_id for r in runs):
-            self._run_id = current[0]["id"] if current else None
+            self._run_id = min(current, key=lambda r: self._priorite(service, r))["id"] if current else None
         listed = current + [r for r in closed if r["id"] == self._run_id]
         for run in listed:
             self.choice.addItem(self._entree(run), run["id"])
@@ -609,6 +615,21 @@ class MissionsView(QWidget):
                                "Aucune mission pour ce projet. Décrivez votre demande dans Projet, puis confirmez la proposition.")
         self.empty.setVisible(not shown)
         self._tick()
+
+    @staticmethod
+    def _priorite(service, run: dict) -> int:
+        """Même ordre métier que Projet, sur les mêmes observations ; ordre stable à égalité."""
+        if run["state"] in ACTIVE:
+            text, sense = service._etat(run)
+            if text == RUN_STATES["attention"] or run["state"] == "attention":
+                return 0
+            if sense == "bloque":
+                return 1
+            if sense == "actif":
+                return 2
+            return 5
+        presence = service._dans_le_projet(run)
+        return 3 if presence is False else 4 if presence is None else 6
 
     def _historique(self, closed: list[dict]) -> None:
         self.history.setVisible(bool(closed))
@@ -714,10 +735,13 @@ class MissionsView(QWidget):
         pastille(self.state, tone)
         self.number.setText(f"MISSION {self._numbers.get(self._run_id, 0):03d}")
         self.steps_count.setText(count_text(steps) + (f"  ·  {duration_text(view['elapsed'])}" if state in ("delivered", "cancelled") else ""))
-        self._mesure("action", "" if current["action"] == "Aucune" else current["action"])
+        self.now_action.setText("Intervention : " + current["action"] if current["action"] not in ("Aucune", "Votre décision") else "")
+        self.now_action.setVisible(bool(self.now_action.text()))
         self.now.setVisible(current["kind"] != "fin")
         poser_etat(self.now, tone)
         self.now_title.setText(current["title"])
+        self.now_title.setVisible(bool(current["title"] and current["title"] != text
+                                       and not (current["kind"] == "decision" and current["title"] == "Votre décision est nécessaire")))
         self.now_text.setText("\n".join(line for line in current["lines"] if line))
         self.now_text.setVisible(bool(self.now_text.text()))
         whole = sans_balises(current.get("entier", ""))
@@ -849,6 +873,7 @@ class MissionsView(QWidget):
         if key == self._decision:
             return
         self._decision = key
+        self.choices.set_expanded(False)
         vider(self.choices_layout)
         found = self._vm.coordination.decision(run) if run else None
         for name in ("resume", "force"):
@@ -864,6 +889,7 @@ class MissionsView(QWidget):
         if len(found["points"]) > 3:
             self.choices_layout.addWidget(label(f"Et {len(found['points']) - 3} autres, plus bas dans « Résultat du contrôle ».", "muted"))
         names = {"wait": "Laisser en attente", **{k: text for k, text, *_ in found["choix"]}}
+        self.choices.set_title(f"Conseillé : {names[found['conseil']]} · Motifs et conséquences")
         self.choices_layout.addWidget(label(f"Conseillé : {names[found['conseil']]}. {found['raison']}", "cardTitle"))
         for name, text, quotas, qualite, suite in found["choix"]:
             self.choices_layout.addWidget(label(text, "cardTitle" if name == found["conseil"] else ""))
