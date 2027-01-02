@@ -104,6 +104,20 @@ Deux cartes explicites :
 Ne pas confondre découverte technique et analyse intelligente. Annulation sans perte de données.
 
 ## 5. Design commun
+
+### Recadrage visuel du 2 janvier 2027 — lisibilité et différenciation
+
+Guillaume juge la version encore trop monotone, mal structurée, trop petite et difficile à lire ; il demande de s'inspirer des bons logiciels existants. La cible visuelle antérieure n'est donc pas une excuse pour conserver le rendu inchangé. Le moteur, les protections, les critères métier et les sources sont inchangés.
+
+- Une hiérarchie visuelle perceptible : titre de page fort (environ 24–26 px logiques), sections 17–19 px, texte courant 14–15 px et texte secondaire 12–13 px lisible. Le poids, l'espacement et le contraste indiquent l'importance, pas une succession de cadres identiques. Respect de l'échelle Windows et du clavier.
+- Graphite évolué vers des nuances ardoise/bleu nuit, surfaces et navigation distinctes, un accent sobre pour l'action principale. Le code couleur métier (neutre, actif, réussi, vigilance, défaut) reste identique dans son sens et accompagné de mots. Les contrastes des textes utiles sur surfaces visent au moins 4,5:1 (repère de conception, pas une certification WCAG de l'application native).
+- Projet : un objectif courant et une action évidente, suivi des missions historiques distinct ; formulaire et accès aux outils restent accessibles sans chercher. Structure : arborescence et libellés lisibles prioritaires, état documentaire commun annoncé une fois, preuves et détails accessibles à la demande. Missions : état, raison, vraie action et progrès contextualisé. Agents IA : identité, disponibilité et quota sourcé, détails à un clic. Outils/vérifications : chaque carte indique son utilité et une action réelle ; laisser les commandes techniques dans le diagnostic.
+- Recette sur copie des vrais projets, à 960×640 et 1240×800 : lisibilité du premier écran, pas de défilement horizontal, pas de texte critique coupé, action principale et détails accessibles, comparaison des captures avant/après. Juger le ressenti et la compréhension réelle de Guillaume, pas seulement la géométrie des widgets ou le nombre de tests. Une nouvelle suite complète ne part que sur sa décision explicite.
+
+Sources d'inspiration (principes, sans reproduction de marque) : [Fluent 2 — typographie](https://fluent2.microsoft.design/typography), [Fluent 2 — disposition](https://fluent2.microsoft.design/layout), [Linear — aperçu de projet et jalons](https://linear.app/docs/projects), [W3C — contraste](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum).
+
+La référence graphite initiale ci-dessous reste le point de départ historique ; la palette et les tailles peuvent évoluer dans ce cadre de lisibilité, sans changer les règles métier.
+
 Graphite : fond #191C21, surfaces #242932 / #2B313C, bordures #3A414E, sélection #354B65, accent #8DB5E5, validation #78C6A0. Segoe UI, pictogrammes linéaires cohérents, bordures fines, arrondis discrets, espacements multiples de 8 px. Couleurs d'état accompagnées de texte. Navigation latérale stable, contenu aéré mais compact, redimensionnement Windows sans texte tronqué ni chevauchement, défilement maîtrisé, clavier/focus lisibles. Pas de refonte de moteur ni d'effets décoratifs. Logo définitif différé après le 26 décembre ; ne bloque pas les essais ergonomiques.
 
 ## 6. Exécution et clôture
