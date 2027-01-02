@@ -49,3 +49,29 @@ def test_incompatible_tables_never_combined():
     a = measure_table("x;y\n1;2\n", ".csv", "x * y")
     b = measure_table("a;b\n3;4\n", ".csv", "a * b")
     assert combine_tables({"a": a, "b": b}) is None
+
+
+RIGHT = "quantite;prix;prix unitaire\n2;50;10\n3;100;5\n"
+LEFT = "net;montant net;prix\n1;10;7\n2;20;8\n"
+
+
+@pytest.mark.parametrize("operator", ["*", "\u00d7", "multipli\u00e9 par", "MULTIPLIEE PAR"])
+def test_overlapping_names_right_and_left(operator):
+    right = measure_table(RIGHT, ".csv", f"quantite {operator} prix unitaire")
+    assert right["sommes_produits"] == {"quantite * prix unitaire": "35"}
+    left = measure_table(LEFT, ".csv", f"montant net {operator} prix")
+    assert left["sommes_produits"] == {"montant net * prix": "230"}
+    assert "produits_non_mesures" not in right and "produits_non_mesures" not in left
+
+
+def test_two_explicit_products_with_included_names_are_both_kept():
+    result = measure_table(RIGHT, ".csv", "quantite * prix et quantite * prix unitaire")
+    assert result["sommes_produits"] == {"quantite * prix": "400", "quantite * prix unitaire": "35"}
+
+
+def test_discarded_occurrences_do_not_use_product_cap():
+    data = "a b;b;c d;d;e f;f;g h;h\n2;1;3;1;4;1;5;1\n"
+    prompt = "a b * c d, a b * e f, a b * g h, c d * e f"
+    result = measure_table(data, ".csv", prompt)
+    assert set(result["sommes_produits"]) == {"a b * c d", "a b * e f", "a b * g h", "c d * e f"}
+    assert "produits_non_mesures" not in result

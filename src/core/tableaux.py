@@ -68,10 +68,17 @@ def measure_table(text: str, suffix: str, prompt: str) -> dict | None:
         sums = {header: _text(sum(column, Decimal(0))) for header, column in numeric.items()}
         products = {}
         omitted = 0
+        operator = r"\s*(?:\*|\u00d7|multipli(?:\u00e9|e)e?\s+par)\s*"
+        found = [(left, right, m.span())
+                 for left in numeric for right in numeric
+                 for m in re.finditer(r"(?<!\w)" + re.escape(left) + operator + re.escape(right) + r"(?!\w)",
+                                      prompt, re.I)]
+        # An occurrence strictly inside a longer one is a name fragment, not a request.
+        kept = {(left, right) for left, right, (s, e) in found
+                if not any(s2 <= s and e <= e2 and (s2, e2) != (s, e) for _, _, (s2, e2) in found)}
         for left, lhs in numeric.items():
             for right, rhs in numeric.items():
-                operator = r"\s*(?:\*|\u00d7|multipli(?:\u00e9|e)e?\s+par)\s*"
-                if not re.search(r"(?<!\w)" + re.escape(left) + operator + re.escape(right) + r"(?!\w)", prompt, re.I):
+                if (left, right) not in kept:
                     continue
                 key = f"{left} * {right}"
                 if len(products) >= MAX_PRODUCTS:
