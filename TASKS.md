@@ -27,6 +27,8 @@
 
 ## Derniers résultats acquis — pas le verdict de la fusion
 
+- `7989016` collecte explicite D66 (229 tests) et `258f922` commande prévue transmise (3+207 tests) publiés. Portable `e030c2c` exact : 251 fichiers, vrai smoke 1,234 s/fermeture rc0/3 bases intègres, sélecteur Python frozen réel vérifié. Reste cadrage local en mission réelle et appel Ollama/MXC complet depuis le portable. Voir VALIDATION_V1.
+
 - Mission CSV `7ab99816` : 16/16 en enceinte, même suite sur ancienne révision 5 échecs +11 réussites puis 16/16 sur candidat, oracle 4/4. **Intégration puis publication GitHub par AI Coordinator `9c8449d` vérifiée**, sans réserve de verrouillage ; contrôle applicatif non indépendant et preuve avant/après apportée par superviseur, pas G1/G5 complet. `c53cc03` outils directs 26/26, `551e660`/`d43abf5` diagnostic Git par nøud validé en AppContainer, 53+76 tests. D66 local : extraction initiale hors sujet faute sources code nommées, correction ciblée en cours.
 
 - Mission cache documentaire vraie `a442f389` (candidat `a4435827`) : correction par AI Coordinator, 100 tests natifs + oracle indépendant 3/3 (2 défauts avant), mais contrôle app non indépendant/Git AppContainer : **attention, non livrée**. Diagnostic S4 : backend refs files, clone local MSYS et enceintes imbriquées incompatibles ; ne pas assimiler à un défaut produit. `80f887c` déferrals affichés, 223+48 tests ; `a21ae85` Structure et `4e1eb90` consentements publiés. Prochaine action : preuves individuelles du banc sans abaisser les garde-fous. Voir VALIDATION_V1.
