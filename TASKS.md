@@ -27,6 +27,8 @@
 
 ## Derniers résultats acquis — pas le verdict de la fusion
 
+- Premiere mission reelle FICSIT integree sur copie `fcb1ec76` : auteur DeepSeek Free, Codex controle independant niveau 2 puis ticket automatique niveau 3, 3/3 et aucune reserve moteur, 42 tests cibles, 1 717 collectes, 0 EUR rapporte. Copie `0406046c`, Structure 15 chantiers conserves et integration reconnue apres reouverture. Cadrage reel reutilise ; G5 reste 0/2. Faux blocage visuel de collecte identifie, correction en cours. Voir VALIDATION_V1.
+
 - Run Windows #231, `141422c` : 43 echecs et 1 erreur ; causes communes reproduites et corrigees, 107 controles cibles verts en 22,29 s (pas de suite globale relancee). Reuse des preuves non affectees ; suite globale desormais uniquement sur decision explicite de Guillaume. Voir VALIDATION_V1.
 
 - G1.6/G1.7 : perte du critere de collecte de la mission FICSIT reproduite sur le point d'entree, commande litterale approuvee conservee distinctement des tests executes. Deux reserves de consentement Codex reproduites/corrigees, 67 tests verts, dernier avis favorable ; vrai cadrage et preuve MXC reconnus, pas de nouveau verdict de mission. Voir VALIDATION_V1.

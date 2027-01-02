@@ -66,7 +66,7 @@ Les preuves ci-dessous ne forment pas une démonstration Q-A à Q-I complète su
 | Q-D | relais sur quota, panne ou échec | relais Codex vers Claude le 28/12 et relais locaux sur scénarios bornés ; incident complet non prouvé sur les deux objectifs |
 | Q-E | IA gratuites | premières missions fictives réellement livrées sans Claude/Codex ; pas de suite entièrement cadrée et livrée sans eux sur le scénario complet |
 | Q-F | reprise, correction, partie isolée | reprises et corrections réelles isolées, état des parties conservé par le code ; objectif complet non prouvé |
-| Q-G | tests et contrôle indépendant | vrais tests et contrôles sur missions simples ; le contrôle avancé indépendant reste indisponible sur le défaut FICSIT, non livré. Un ancien échec réellement constaté n'est jamais présenté comme réussi |
+| Q-G | tests et controle independant | FICSIT fcb1ec76 : 42 tests cibles, collecte 1717, OpenCode auteur, Codex niveau 3 independant par ticket automatique, 3/3, integration sur copie ; preuve reelle d'une mission simple distincte du raccord mural non livre. Qualification de l'objectif global multi-missions restant a faire. |
 | Q-H | relevé des gestes | à constater sur l'exécution intégrale ; cadre initial superviseur identifié |
 | Q-I | refus de tout coût non autorisé | coût additionnel nul sur les scénarios réels gratuits ; coût inconnu à constater, jamais assimilé à zéro |
 
