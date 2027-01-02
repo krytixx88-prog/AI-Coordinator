@@ -9,7 +9,7 @@ Les sections suivantes sont des preuves datées, chacune pour sa révision : une
 | Suite native Windows 11 | `8214db5` : 3 390 réussites, 0 échec, 4 exclusions | Ne qualifie ni l'enceinte ni l'autonomie |
 | Contrôles GitHub (Windows Server) | `8214db5` : 2 échecs, absents sous Windows 11 | 1 : `TEMP` en nom court Windows, refusé par la protection du nettoyage ; fixture corrigée. 2 : rejeu avant/après sans preuve, cause à établir |
 | Publication par l'application | Mission `7ab99816`, `9c8449d` | Après validation par un superviseur |
-| Contrôle avancé indépendant | Aucun en réel | Mission `b680805a` suspendue |
+| Contrôle avancé indépendant | Codex sur `b680805a`, candidat `755257af` : 3 critères sur 3, 0 € | Lancé sous supervision, pas automatiquement ; erreur de casse Unicode à corriger, mission suspendue |
 | Ollama sous MXC dans la version installable | Non prouvé | Démarrage seul vérifié |
 | Démonstrations Q-A à Q-I | 0 sur 2 | G5 non qualifié |
 
