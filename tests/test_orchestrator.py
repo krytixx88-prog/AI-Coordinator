@@ -1,5 +1,6 @@
 """Chain tests: scripted agents, real Git clones, real test commands."""
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -1601,6 +1602,19 @@ def test_build_transmits_planned_checks_without_changing_them(world):
     assert chain.execute(run_id) == 'delivered'
     assert seen and any('pytest' in v for v in seen)
     assert chain.runs.run(run_id)['commands'] == original
+
+
+@pytest.mark.parametrize('installed, program', [('venv', 'Scripts/python.exe'), ('direct', 'python.exe')])
+def test_installed_packages_are_part_of_the_fingerprint_with_or_without_a_venv(tmp_path, installed, program):
+    """A directly installed Python keeps Lib beside python.exe: no fingerprint there means no replay, silently."""
+    import orchestrator
+    tool = tmp_path / installed / program
+    packages = tmp_path / installed / 'Lib' / 'site-packages'
+    tool.parent.mkdir(parents=True); packages.mkdir(parents=True); tool.write_bytes(b'')
+    before = orchestrator._setting([str(tool)])
+    assert before[2] is not None
+    os.utime(packages, ns=(1, 1_000_000_000))
+    assert orchestrator._setting([str(tool)])[2] != before[2]
 
 
 def test_new_test_is_replayed_on_base_before_review_in_separate_enclosures(world, monkeypatch):
