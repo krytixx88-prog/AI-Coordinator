@@ -116,3 +116,70 @@ def test_safe_nested_minus_directory_is_not_silently_lost():
     path = 'tests/-fixtures/test_a.py'
     result = partition_complement(HEAD, HEAD, [path])
     assert result.command[-1] == path and not result.deferred
+
+
+GIT_ERROR = "error: cannot lock ref 'HEAD': unable to create directory for C:/box/temp/.git/HEAD\n"
+BLOCKED_NODE = 'tests/test_setup.py::test_new'
+ASSERTION_NODE = 'tests/test_other.py::test_assertion'
+
+
+def diagnostic(node=BLOCKED_NODE, **overrides):
+    import json
+    row = dict(nodeid=node, phase='setup', operation='init', rc=1, stderr=GIT_ERROR) | overrides
+    return '------------------------ Git fixture diagnostic (JSON) ------------------------\n' + json.dumps(row) + '\n'
+
+
+def test_git_setup_parser_matches_failed_node_and_exact_operation_phase():
+    from check_scope import git_init_setup_failures
+    output = diagnostic() + diagnostic(ASSERTION_NODE, phase='call')
+    assert git_init_setup_failures(output, [BLOCKED_NODE, ASSERTION_NODE]) == [BLOCKED_NODE]
+    assert git_init_setup_failures(output, [ASSERTION_NODE]) == []
+    assert git_init_setup_failures(diagnostic() + diagnostic(), [BLOCKED_NODE]) == []
+    assert git_init_setup_failures(diagnostic(operation='clone'), [BLOCKED_NODE]) == []
+    assert git_init_setup_failures(diagnostic(stderr='unrelated permission denied'), [BLOCKED_NODE]) == []
+    assert git_init_setup_failures(diagnostic().replace('Git fixture', 'unrelated'), [BLOCKED_NODE]) == []
+
+
+def test_probe_requires_independent_matching_git_failure():
+    import json
+    from check_scope import git_init_probe_confirms
+    def reply(rc, stderr):
+        return 'AIC_GIT_INIT_PROBE_JSON '+json.dumps(dict(rc=rc,stderr=stderr))
+    assert git_init_probe_confirms(reply(1,GIT_ERROR), 0)
+    assert not git_init_probe_confirms(reply(0,GIT_ERROR), 0)
+    assert not git_init_probe_confirms(reply(1,GIT_ERROR), 1)
+    assert not git_init_probe_confirms(reply(1,'different error'), 0)
+    assert not git_init_probe_confirms(reply(1,GIT_ERROR)+'\n'+reply(1,GIT_ERROR), 0)
+
+
+@pytest.mark.parametrize('confirmed', [True, False])
+def test_real_assertion_survives_independent_probe_and_unverified_result_is_locked(tmp_path, monkeypatch, confirmed):
+    import json
+    import threading
+    from types import SimpleNamespace
+    import orchestrator
+    output = diagnostic() + f'ERROR {BLOCKED_NODE} - fixture error\nFAILED {ASSERTION_NODE} - assertion\n1 failed, 1 error in 1.0s\n'
+    calls=[]
+    box=SimpleNamespace(command=lambda argv: (argv, {}),mxc=False,copy=tmp_path,sid='same-box')
+    def run(spec, **kwargs):
+        calls.append((spec.argv, kwargs['container']))
+        if len(calls)==1:
+            return SimpleNamespace(status='failed',returncode=1,stderr_tail='',stdout_tail=output,error='',duration_s=1)
+        payload='AIC_GIT_INIT_PROBE_JSON '+json.dumps(dict(rc=1 if confirmed else 0,stderr=GIT_ERROR if confirmed else ''))
+        return SimpleNamespace(status='passed',returncode=0,stderr_tail='',stdout_tail=payload,error='',duration_s=1)
+    monkeypatch.setattr(orchestrator,'run_allowlisted_command',run)
+    argv=['python','-c','import pytest; pytest.main([])']
+    result=orchestrator.run_commands(tmp_path,[(argv,None)],threading.Event(),box=box)[0]
+    assert result['status']=='failed' and set(result['failed'])=={BLOCKED_NODE,ASSERTION_NODE}
+    assert len(calls)==2 and all(sid=='same-box' for _,sid in calls)
+    assert result.get('git_setup_blocked',[])==([BLOCKED_NODE] if confirmed else [])
+    engine=orchestrator.Orchestrator.__new__(orchestrator.Orchestrator)
+    engine._tell_apart({},result,argv,{},None,None)
+    assert result['nouveaux']==([ASSERTION_NODE] if confirmed else sorted([BLOCKED_NODE,ASSERTION_NODE]))
+    run={'baseline':[], 'tests':{'results':[result]}}
+    assert ASSERTION_NODE in engine._failures(run)[0]
+    if confirmed:
+        assert result['non_verifies']==[BLOCKED_NODE] and engine._cut(run)==[result]
+        assert engine._recheck_candidates(run)==[]
+    else:
+        assert not result.get('non_verifies')

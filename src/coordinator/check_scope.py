@@ -3,6 +3,8 @@
 Only explicit, trusted evidence supplied by the coordinator may defer a file.
 A CI grouping/prefix alone does not establish that a test requires the host.
 """
+import json
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import PurePosixPath
@@ -80,3 +82,51 @@ def partition_complement(head: Sequence[str], original: Sequence[str],
             inside.append(name)
     command = (*head, '-q', *context_flags(original), '--rootdir=.', *inside) if inside else ()
     return Complement(command, tuple(deferred))
+
+
+_GIT_INIT_WALL = re.compile(r"cannot lock ref 'HEAD': unable to create directory for [^\r\n]+/\.git/HEAD(?:\r?\n|$)")
+_GIT_SETUP_SECTION = re.compile(r'^-+ Git fixture diagnostic \(JSON\) -+\s*$', re.M)
+_GIT_PROBE_PREFIX = 'AIC_GIT_INIT_PROBE_JSON '
+GIT_INIT_PROBE = """import json,subprocess,tempfile
+with tempfile.TemporaryDirectory(prefix='aic-git-capability-') as directory:
+    done=subprocess.run(['git','-C',directory,'init'],capture_output=True,timeout=10)
+    print('AIC_GIT_INIT_PROBE_JSON '+json.dumps({'rc':done.returncode,'stderr':done.stderr.decode('utf-8','replace')},ensure_ascii=True))
+"""
+
+
+def _git_init_wall(value):
+    return isinstance(value, dict) and type(value.get('rc')) is int and value['rc'] == 1 and isinstance(value.get('stderr'), str) and bool(_GIT_INIT_WALL.search(value['stderr']))
+
+
+def git_init_setup_failures(output, failed):
+    """Candidates only: exact node IDs, setup phase and git init diagnostic.
+
+    This is not a classification until an independent operation on the same
+    enclosed process confirms the same capability failure. No test is passed.
+    """
+    found = {}
+    for match in _GIT_SETUP_SECTION.finditer(output or ''):
+        row = (output[match.end():].lstrip('\r\n').splitlines() or [''])[0]
+        if len(row) > 16000:
+            continue
+        try:
+            value = json.loads(row)
+        except (ValueError, TypeError):
+            continue
+        if not isinstance(value, dict) or not isinstance(value.get('nodeid'), str) or value['nodeid'] not in failed:
+            continue
+        found.setdefault(value['nodeid'], []).append(value)
+    return sorted(node for node, rows in found.items() if len(rows) == 1
+                  and rows[0].get('phase') == 'setup' and rows[0].get('operation') == 'init'
+                  and _git_init_wall(rows[0]))
+
+
+def git_init_probe_confirms(output, returncode):
+    """The probe itself must finish and explicitly observe the Git lock failure."""
+    lines = [line[len(_GIT_PROBE_PREFIX):] for line in (output or '').splitlines() if line.startswith(_GIT_PROBE_PREFIX)]
+    if returncode != 0 or len(lines) != 1 or len(lines[0]) > 16000:
+        return False
+    try:
+        return _git_init_wall(json.loads(lines[0]))
+    except (ValueError, TypeError):
+        return False

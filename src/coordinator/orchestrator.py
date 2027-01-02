@@ -34,7 +34,8 @@ from uuid import uuid4
 from agents import (ADVANCED, COMMAND_SEEN, ECONOMY, NO_TERMINAL, LEVELS, READ, SPEND_SPARINGLY, STANDARD, WRITE, AgentError, _free_agent, check_schema,
                     appel_autorise)
 from coordinator import Store
-from check_scope import context_flags, partition_complement
+from check_scope import (context_flags, partition_complement, git_init_setup_failures,
+                         git_init_probe_confirms, GIT_INIT_PROBE)
 from framing import conversation
 from method import plural
 from local_history import active, bring, dials, merge, prefix, record, source
@@ -559,6 +560,26 @@ def run_commands(folder, planned, stop_event, watch=None, limit=TEST_TIMEOUT_S, 
                   'duration_s': done.duration_s, 'output': redact_secrets(output)[-12000:],
                   **({'tool': tool} if tool else {}), **({'failed': names} if names else {}),
                   **({'droits': True} if done.status != 'passed' and WALL.search(output) else {})}
+        # A Git fixture setup error may be an unavailable operation rather
+        # than a regression. Independently confirm it inside the same box;
+        # never trust a diagnostic line alone or give the test a passing mark.
+        blocked = git_init_setup_failures(output, names or ()) if done.status == 'failed' and not tool else []
+        if blocked and re.fullmatch(r'(?:python(?:[0-9]+(?:\.[0-9]+)?)?|py)(?:\.exe)?', PureWindowsPath(str(argv[0])).name, re.I):
+            try:
+                if guard:
+                    guard(argv, tool)  # the approved test still authorises its confined diagnostic
+                probe, env = box.command([argv[0], '-c', GIT_INIT_PROBE])
+                evidence = run_allowlisted_command(
+                    CommandSpec(id=f'verification-{index + 1}-git-capability', argv=tuple(probe), timeout_s=20, env_extra=tuple(env.items())),
+                    repo_path=box.copy, stop_event=stop_event, max_output_bytes=12000, container=box.sid)
+                if evidence.status == 'interrupted':
+                    raise Stopped
+                if evidence.status == 'passed' and git_init_probe_confirms(evidence.stdout_tail or '', evidence.returncode):
+                    result['git_setup_blocked'] = blocked
+                    result['non_verifies'] = blocked
+                    result['comparaisons'] = ["Git init dans la même enceinte : verrou HEAD refusé, préparation de ces tests non vérifiée."]
+            except (NoWalls, subprocess.SubprocessError, OSError):
+                pass  # no independent confirmation: retain the original failure
         if (done.status == 'failed' and done.returncode == 1 and not result.get('droits')
                 and names and pytest_head(argv)):
             if missing := _only_missing_test_module(output, names):
@@ -717,6 +738,8 @@ def incomplete_text(result):
     """Missing or foreign test results cannot establish coverage of the planned suite."""
     if result.get('deferred'):
         return result['deferred']
+    if result.get('git_setup_blocked'):
+        return 'Git init bloqué dans cette enceinte : ' + ', '.join(result['git_setup_blocked'][:20])
     if result.get('incomplet'):
         detail = result['incomplet']
         parts = []
@@ -4638,6 +4661,11 @@ class Orchestrator:
     def _tell_apart(self, run, result, argv, old, control, watch):
         """Run the failed tests again: on the original version, then alone. Nothing is hidden, all is named."""
         failed, head_ = set(result['failed']), pytest_head(argv)
+        certified = failed & set(result.get('git_setup_blocked') or ())
+        failed -= certified
+        if not failed and certified:
+            result.update(deja_avant=[], instables=[], nouveaux=[], non_verifies=sorted(certified))
+            return
         if head_:
             # Base and isolated retests must use the same import/cache mode
             # as the original test; keep the exact context in the cache key.
@@ -4690,7 +4718,7 @@ class Orchestrator:
         unknown -= known | blocked | set(unstable)
         result.update(deja_avant=sorted(known), instables=unstable,
                       nouveaux=sorted(failed - known - blocked - unknown - set(unstable)),
-                      **({'non_verifies': sorted(blocked)} if blocked else {}),
+                      **({'non_verifies': sorted(blocked | certified)} if blocked or certified else {}),
                       **({'origine_non_verifiee': sorted(unknown)} if unknown else {}))
 
     def _origin_tests(self, run, result, folder, head_, present, failed, known, blocked, control, watch):
@@ -5772,13 +5800,13 @@ class Orchestrator:
     def _cut(run):
         """Interrupted, incomplete or explicitly contradictory test success: no proof, no defect to pay for."""
         return [r for r in (run['tests'] or {}).get('results', [])
-                if not r.get('tool') and (r.get('incomplet') or timed_out(r) and not slower(r)
+                if not r.get('tool') and (r.get('incomplet') or r.get('git_setup_blocked') or timed_out(r) and not slower(r)
                     or r['status'] == 'passed' and not verification_finished(r))]
 
     @staticmethod
     def _recheck_candidates(run):
         """Unfinished verification or unresolved original comparison, never a proven new defect."""
-        cut = [r for r in Orchestrator._cut(run) if not r.get('deferred')]
+        cut = [r for r in Orchestrator._cut(run) if not r.get('deferred') and not r.get('git_setup_blocked')]
         return cut + [r for r in (run['tests'] or {}).get('results', [])
                       if not r.get('tool') and r.get('origine_non_verifiee') and r not in cut]
 
