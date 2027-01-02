@@ -1,6 +1,6 @@
 # Suivi opérationnel
 
-**Référence de développement :** `040b87c` est le candidat consolidé et publié sur `developpement` (31 branches secondaires intégrées ou réconciliées puis retirées ; `main` inchangée). G1 : 70 tests techniques sur `71d5f09`, chaîne réelle encore à prouver. Suite lancée depuis la version d'essai `bfc5b0d` dans son enceinte : 1 984 réussites, 291 échecs, 613 erreurs, 13 exclusions, droits signalés ; diagnostic à établir, pas de qualification globale de la version actuelle. Les résultats anciens restent datés dans VALIDATION_V1.
+**Dernière référence publiée vérifiée :** `7aae685` sur `developpement`, depuis la convergence `040b87c` (31 branches secondaires intégrées ou réconciliées puis retirées ; `main` inchangée). G1 : 70 tests techniques sur `71d5f09`, chaîne réelle encore à prouver. Suite lancée depuis la version d'essai `bfc5b0d` dans son enceinte : 1 984 réussites, 291 échecs, 613 erreurs, 13 exclusions, droits signalés ; diagnostic à établir, pas de qualification globale de la version actuelle. Les résultats anciens restent datés dans VALIDATION_V1.
 
 **Dernière base complète qualifiée techniquement (historique) :** candidat commun `441fede3269cb3baea0f1148492600936d1bd1d6` (fusion `d4e7675`, référentiel `877768f`, réparation du banc). Suite Windows : 2 865 réussis, 3 exclusions liées aux liens symboliques, 9 sous-tests réussis, 2 868 identifiants distincts ; zéro échec. Les nouveaux ajustements UX ne sont pas encore qualifiés. RC10 reste installée séparément ; aucune publication ni installation nouvelle.
 
@@ -26,6 +26,12 @@
 - Maintenir une synthèse courte ici et rattacher chaque nouveau résultat à la révision, aux preuves et au lot. Ne pas recopier le cahier des charges, le plan ou le détail des preuves. La voix et le futur dialogue relèvent de J1, sans deuxième moteur.
 
 ## Derniers résultats acquis — pas le verdict de la fusion
+
+- `0fb6e19` contrôle approfondi programmé épinglé/révocable et niveau avancé imposé ; 2 tests moteur + contrôles natifs/Qt/persistance. `7aae685` D66 collecte exacte de deux sources explicites par lots (141 + 6 tests), aucun plan si incomplet. Reste preuve d'appel avancé indépendant, opt-in objectif et essai Qwen réel. Voir VALIDATION_V1.
+
+
+- `5a2a772` publié : S4 rejeu exact de la mission CSV réelle (5 assertions rouges + 11 vertes sur origine, 16 vertes candidat même enceinte/IDs), 465 tests moteur. G3 capitalisation après intégration, rappel et invalidation prouvés sur chaîne synthétique, pas en mission réelle. D66 local `040f0c9e` encore partiel (test explicitement nommé hors budget), aucun lancement. Voir VALIDATION_V1.
+
 
 - `7989016` collecte explicite D66 (229 tests) et `258f922` commande prévue transmise (3+207 tests) publiés. Portable `e030c2c` exact : 251 fichiers, vrai smoke 1,234 s/fermeture rc0/3 bases intègres, sélecteur Python frozen réel vérifié. Reste cadrage local en mission réelle et appel Ollama/MXC complet depuis le portable. Voir VALIDATION_V1.
 

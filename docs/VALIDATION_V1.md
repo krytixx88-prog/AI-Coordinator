@@ -1553,3 +1553,61 @@ réelle. Ne pas augmenter arbitrairement le nombre de relances.
 ## Preuve historique UX - Windows 140, 31 décembre 2026
 
 **Recontrôle Windows nº140 sur 0af0741** ([rapport](https://github.com/krytixx88-prog/AI-Coordinator/actions/runs/52949461687)) : 134/134 cas, couverture exacte des identifiants, zéro échec/erreur/ignoré, 3 fichiers (test_catalogue_policy, test_gui_coordination, test_controle_final). Les trois échecs de nº139 et les deux nouveaux témoins font partie de la sélection ; tous réussissent. Les autres résultats de nº139 (419/422 réussis) constituent les preuves de la révision précédente ; ne pas assimiler le ciblage à une suite complète du candidat final. Revue technique UX clôturée pour l'essai sur profil vierge isolé de l'utilisateur, anciennes données conservées ; qualification réelle Windows, MXC et acceptation utilisateur encore à faire. Aucune fusion dans developpement ni modification de G3.
+
+
+## S4 et G3 - preuve de rejeu exact et capitalisation après intégration (02/01/2027 01 h 41)
+
+Révision publiée `5a2a772315b6911d1ef11efc28f71eab10c25a54`, Win11.
+465 tests moteur réussis (237,54 s), recontrôle final 154 tests ciblés
+et une chaîne réelle sur projet synthétique ; 78 contre-exemples G3 purs.
+Aucun de ces essais ne remplace la recette globale du produit.
+
+- S4 : contrôles candidat et origine rejoués dans la même enceinte
+  (AppContainer), avec exactement les tests de la mission CSV
+  `7ab99816` et leurs 16 identifiants. Origine `d43abf5` : 5 échecs
+  d'assertion corporelle et 11 réussites ; candidat `9c8449d` :
+  16 réussites. Identité des fichiers tests, commandes et révisions
+  vérifiée, métadonnées Git et état protégés avant/après. Le rejeu
+  est une preuve rétrospective, non une prétention de test exécuté
+  avant la modification. Les erreurs d'enceinte/installation/collecte,
+  exclusions ou identités divergentes ne sont pas un rouge prouvé.
+- G3 : la chaîne synthétique intègre normalement un correctif revu
+  par une autre IA simulée de niveau avancé, puis crée un épisode
+  de correction idempotent, rappelé avec le contexte compatible et
+  invalidé après modification. Refus des auteurs multiples,
+  réserves, preuves incomplètes, divergences de révision et contrôles
+  non indépendants. La mission CSV réelle a eu un contrôle
+  superviseur, pas une revue avancée indépendante dans l'application :
+  aucune capitalisation G3 réelle n'est donc revendiquée.
+- D66, cadrage réel local `040f0c9e` : la source code nommée est lue
+  au commit exact, mais le second fichier test est hors budget.
+  Synthèse partielle (53,7 s), aucun lot proposé, lancement refusé.
+  Reste à résoudre le budget/segmentation ou obtenir par la voie
+  normale un cadrage complet d'un agent autorisé. Aucun appel payant.
+
+
+## G1.7 et D66 - consentement épinglé et cadrage borné (02/01/2027 01 h 49)
+
+- `0fb6e19c0bbae039dec129734afb5cb030336466` : deux courses
+  reproduites (annulation ou changement de SHA après détection d'un
+  contrôle planifié). L'accord est désormais épinglé à la révision,
+  au projet et à un identifiant durable ; le ticket est revérifié
+  sous verrou du moteur avant toute action. Ancien accord non épinglé
+  invalide, retrait non réactivé par un résultat tardif, trois essais
+  maximum, routage manuel/planifié distinct et reprise persistante.
+  Contrôle approfondi demandé au niveau 3 strict, même pour un travail
+  léger. Deux tests moteur rouges puis verts, 22 tests natifs, 16 Qt
+  et 16 contrôle/persistance, plus test Qt de routage réel et 3
+  reprises persistantes. Aucune preuve d'appel IA réel avancé ni
+  de déclenchement automatique par objectif.
+- `7aae685c6f88794bbf083112be40cb1d1c3ced0a` : le cadrage explicite
+  ne perd plus le fichier test nommé de 3438 octets après le code
+  de 4715 octets. Contre-exemple reproduit en simulation ; source
+  exacte découpée par le mécanisme de lots existant, plafond agrégé
+  30k (règles réservées), enveloppe matérielle par appel inchangée.
+  Sources manquantes, sensibles ou hors plafond restent refusées,
+  aucun lot exécutable avec source explicite incomplète. 141 tests
+  ciblés et 6 vérifications finales réussis. L'essai Qwen réel avec
+  deux fichiers reste à faire ; pas de qualification déclarée.
+- Publications normales vérifiées sur `developpement`, `main`
+  inchangée, Gitleaks sans alerte, aucun appel IA de ces lots.
