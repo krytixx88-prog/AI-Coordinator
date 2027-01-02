@@ -132,7 +132,7 @@ def test_project_quality_label_distinguishes_direct_checks_from_missions(projet)
 
 def test_same_priority_uses_one_warning_and_one_decision_action(projet):
     situation(projet, decision=True, proposal=True)
-    assert projet.next_label.text() == "Votre décision est attendue."
+    assert projet.next_label.text() == "Mission en attente de décision"
     assert "Mission à arbitrer" in projet.mission_box.detail.text()
     assert "décision est attendue" not in projet.mission_box.detail.text().casefold()
     assert projet.mission_box.open_btn.isHidden() and projet.next_btn.isVisible()
@@ -167,6 +167,7 @@ def test_first_view_keeps_intervention_and_next_objective_above_request(projet):
         top = widget.mapTo(zone.viewport(), QPoint()).y()
         return widget.isVisible() and 0 <= top and top + widget.height() <= zone.viewport().height()
     assert seen(projet.point) and seen(projet.roadmap_line)
+    assert projet.roadmap_line.mapTo(zone.viewport(), QPoint()).y() < projet.point.mapTo(zone.viewport(), QPoint()).y()
     assert "Mission à arbitrer" in projet.point_context.text()
     assert "travail futur" in projet.roadmap_label.text()
     assert seen(projet.request_shortcut) and seen(projet.actions_shortcut)
@@ -176,3 +177,33 @@ def test_first_view_keeps_intervention_and_next_objective_above_request(projet):
     projet.pilotage_more.toggle_btn.click()
     projet.request_shortcut.click(); QApplication.processEvents()
     assert seen(projet.intent_input)
+
+
+def test_old_mission_does_not_replace_the_documented_objective_or_claim_delivery():
+    from datetime import datetime
+    from ai_coordinator_gui.views.dashboard_view import documented_objective, pending_mission_context
+    title = "Continuer le développement de l'élément M19 en respectant le référentiel"
+    run = {"created_at": datetime(2026,12,29,12).timestamp(), "message":"Vérifications non concluantes : commandes",
+           "review":{"criteria":[{"status":"unverified"}]*5 + [{"status":"met"}]}}
+    head, facts = pending_mission_context(run, {"title":"Votre décision est nécessaire"}, title)
+    assert "M19" in head and "29/12/2026" in head and "en attente" in head
+    assert "Vérifications non concluantes" in facts and "5 critères sans validation" in facts and "non livrée" in facts
+    assert documented_objective("G1/G2 — rendre AI Coordinator clair et utilisable. Ouvrir les sources.") == "G1/G2 — rendre AI Coordinator clair et utilisable."
+    head, facts = pending_mission_context(run, {"title":"Résolue hors de l'application", "lines":["Résolution prouvée"]}, title)
+    assert "Résolue" in head and facts == "Résolution prouvée" and "5 critères" not in facts
+
+
+def test_known_direction_keeps_tools_and_lossless_composer_one_click_away(projet):
+    situation(projet,decision=True)
+    assert projet.intent_card.isHidden() and projet.request_shortcut.isVisible()
+    assert projet.actions_box.isVisible()
+    calls=[];projet.request_submitted.connect(calls.append)
+    projet.request_shortcut.click(); QApplication.processEvents()
+    assert projet.intent_card.isVisible() and projet.intent_input.hasFocus()
+    projet.intent_input.setPlainText("Un vrai besoin à conserver")
+    projet.politique.choisir("exigence")
+    projet.intent_fold_btn.click();QApplication.processEvents()
+    assert projet.intent_card.isHidden() and projet.request_shortcut.text()=="Reprendre le brouillon"
+    projet.request_shortcut.click();QApplication.processEvents()
+    assert projet.intent_input.toPlainText()=="Un vrai besoin à conserver"
+    assert projet.politique.choix()=="exigence" and not calls

@@ -48,7 +48,8 @@ class RowSize(QStyledItemDelegate):
         tree = self.parent()
         item = tree.itemFromIndex(index)
         node = item.data(0, NODE)
-        height = PHASE if item.parent() is None else STEP if node.get("value") is not None else PLAIN
+        axe = ('Rôle', 'Axe principal') in node.get('lines', ())
+        height = PHASE if item.parent() is None else STEP if axe or node.get("value") is not None else PLAIN
         return QSize(200, height + (GAP if tree.closes_card(item) else 0))
 
 
@@ -71,6 +72,7 @@ class ReferenceTree(QTreeWidget):
         self.setExpandsOnDoubleClick(False)
         self.setVerticalScrollMode(QTreeWidget.ScrollMode.ScrollPerPixel)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.documentary_context = False
         self.setItemDelegate(RowSize(self))
         self.itemClicked.connect(lambda item, _column: item.setExpanded(not item.isExpanded()))
         for signal in (self.itemExpanded, self.itemCollapsed):
@@ -128,7 +130,7 @@ class ReferenceTree(QTreeWidget):
             if self.hasFocus():
                 painter.setPen(QPen(QColor(PALETTE["accent"]), 1))
             painter.drawRoundedRect(rect.adjusted(3.5, 3.5, -3.5, -3.5), 7, 7)
-        left = rect.left() + 10 + 24 * depth
+        left = rect.left() + 10 + 18 * depth
         value = node.get("value")
         line = QRectF(rect.left(), rect.top(), rect.width(), rect.height() - (10 if value is not None else 0))
         mark, color = teinte_de(node)
@@ -147,8 +149,15 @@ class ReferenceTree(QTreeWidget):
         font.setPixelSize(14 if depth == 0 else 13)
         painter.setFont(font)
         # Un objectif dit sur quoi porte sa barre : ses sous-étapes prouvées sur ses sous-étapes (method.perimetre).
-        shown = "Source" if source_documentaire(node) else "À confirmer" if node["state"] == DOC_STATE else node["state"] + (
-            f" · {node.get('perimetre') or self.resume(node)}" if depth and node["children"] else "")
+        axe = ('Rôle', 'Axe principal') in node.get('lines', ())
+        if source_documentaire(node):
+            shown = "Source"
+        elif node["state"] == DOC_STATE and self.documentary_context:
+            # The common documentary validity is stated once above the tree.
+            # Counts are existing leaf facts, not a new progress estimate.
+            shown = self.resume(node).replace(" documentaires", "").replace(" documentaire", "") if axe and node["children"] else "0 sous-repère" if axe else ""
+        else:
+            shown = node["state"] + (f" · {node.get('perimetre') or self.resume(node)}" if depth and node["children"] else "")
         state_width = painter.fontMetrics().horizontalAdvance(shown) + 2
         limit = max(0, int((rect.right() - left - 12) * .55))
         if state_width > limit:
@@ -158,7 +167,9 @@ class ReferenceTree(QTreeWidget):
         painter.setPen(QColor(PALETTE[color]))
         painter.drawText(QRectF(right - state_width, line.top(), state_width + 1, line.height()),
                          Qt.AlignmentFlag.AlignVCenter, shown)
-        if depth == 0:
+        if depth == 0 or axe:
+            if axe:
+                font.setPixelSize(16)
             font.setWeight(QFont.Weight.DemiBold)
             painter.setFont(font)
         painter.setPen(QColor(PALETTE["text_primary"]))
@@ -409,6 +420,7 @@ class StructureView(QWidget):
         self.summary = QFrame()
         self.summary.setObjectName("Card")
         card = QVBoxLayout(self.summary)
+        self._summary_layout = card
         card.setContentsMargins(12, 12, 12, 12)
         card.setSpacing(4)
         self.progress = label("Avancement du projet", "subtitle")
@@ -487,7 +499,8 @@ class StructureView(QWidget):
         content.setSpacing(8)
         tools = QHBoxLayout()
         tools.setSpacing(16)
-        tools.addWidget(label("Référentiel du projet", "sectionTitle"), 1)
+        self.tree_title = label("Référentiel du projet", "sectionTitle")
+        tools.addWidget(self.tree_title, 1)
         self.reference_btn, self.expand_btn = link("Ouvrir le document"), link("Tout déplier")
         self.reference_btn.setToolTip("Référentiel complet et historique des décisions")
         self.reference_btn.clicked.connect(self.reference_requested)
@@ -597,10 +610,11 @@ class StructureView(QWidget):
         av = data.get("avancement") or {}
         preview = data.get("roadmap_preview") or []
         documented, axes, doc_focus = documentary_roadmap(data["nodes"])
+        self.tree_title.setText("Feuille de route et référentiel" if documented else "Référentiel du projet")
         self.roadmap_preview.setVisible(bool(preview))
         self.roadmap_preview_text.setText("\n".join(f"{i+1}. {repere_texte(row)}" for i,row in enumerate(preview)))
         if documented and av.get("total"):
-            self.compact_work.setText(f"{plural(av['total'], 'étape')} du référentiel · {travail_texte(av)}")
+            self.compact_work.setText(f"Référentiel enregistré : {plural(av['total'], 'étape')} · {travail_texte(av)}")
         elif documented:
             groups = [n for n in documented if n.get("document_group")]
             what = " · ".join(f"{n['label']} : {len(n['children'])}" for n in groups[:2])
@@ -615,7 +629,7 @@ class StructureView(QWidget):
         else:
             self.compact_work.setText(travail_texte(av))
         coverage = data.get("couverture")
-        self.coverage_short.setText(("Périmètre incomplet : les repères ne sont pas des étapes validées." if documented else "Périmètre incomplet : seules les étapes connues sont affichées.") if coverage == "incomplete" else
+        self.coverage_short.setText(("Périmètre incomplet : ces repères ne valent pas validation." if documented else "Périmètre incomplet : seules les étapes connues sont affichées.") if coverage == "incomplete" else
                                     "Périmètre non mesuré." if coverage != "complete" else "")
         self.coverage_short.setVisible(coverage != "complete")
         visible = av.get("presentation") or av
@@ -624,6 +638,19 @@ class StructureView(QWidget):
         # feuilles du référentiel, acquis historiques justifiés compris. Les
         # missions AI Coordinator restent un compteur séparé.
         montre = visible.get("pct_affiche")
+        # Only suppress common row labels while their explicit shared legend
+        # replaces them. A mixed measured reference retains individual states.
+        synthese_doc = bool(documented and not (projet is not None and montre is not None))
+        if synthese_doc != getattr(self, "_compact_summary", None):
+            self._compact_summary = synthese_doc
+            self.tree.documentary_context = synthese_doc
+            self.tree.viewport().update()
+            self.summary.setObjectName("" if synthese_doc else "Card")
+            self._summary_layout.setContentsMargins(*((0, 0, 0, 0) if synthese_doc else (12, 12, 12, 12)))
+            self.figure.setProperty("role", "sectionTitle" if synthese_doc else "figure")
+            for widget in (self.summary, self.figure):
+                widget.style().unpolish(widget)
+                widget.style().polish(widget)
         if projet is not None and montre is not None:
             # Déclaré par des documents et vérifié par une mission ne se confondent jamais.
             self.progress.setText("Avancement recensé du projet")
@@ -631,7 +658,7 @@ class StructureView(QWidget):
             self.bar.setVisible(True)
             self.bar.setValue(montre)
         elif documented:
-            self.progress.setText("Feuille de route · à confirmer")
+            self.progress.setText("Repères documentaires à confirmer")
             self.figure.setText(plural(len(axes), "axe") + " documenté" + ("s" if len(axes) > 1 else "")
                                 if axes else "Feuille de route retrouvée")
             self.bar.setVisible(False)
@@ -787,8 +814,8 @@ class StructureView(QWidget):
                          "Actualiser", lambda: self.action_requested.emit("reprise", ""), tone="status_wait")
         elif data.get("perimees"):
             n = data["perimees"]
-            self._notice(f"{plural(n, 'élément')} à actualiser : document source modifié, dernier état connu conservé.",
-                         "Actualiser", lambda: self.action_requested.emit("reprise", ""), tone="status_wait")
+            self._notice(f"{plural(n, 'élément')} dont la source a changé : ancien état conservé, à reconfirmer.",
+                         "Relire les sources", lambda: self.action_requested.emit("reprise", ""), tone="status_wait")
         elif data.get("manquent"):
             self._notice("Couverture documentaire partielle. Ce ne sont pas des travaux à réaliser.",
                          "Voir les sources", self._voir_couverture)
@@ -833,7 +860,10 @@ class StructureView(QWidget):
         if axes_a_ouvrir and doc_focus:
             choix = next((i for i in self._items() if self._node(i)["id"] == doc_focus and not i.isHidden()), None)
             if choix is not None:
-                self.tree.setCurrentItem(choix)
+                # Show an actual axis's information instead of an empty
+                # documentary container; the parent remains the scroll origin.
+                first_axis = next((i for i in self._items() if self._node(i) in axes and not i.isHidden()), None)
+                self.tree.setCurrentItem(first_axis or choix)
                 self.tree.scrollToItem(choix, QTreeWidget.ScrollHint.PositionAtTop)
         elif (changed or devenue_actionnable) and self._next_id:
             choix = next((i for i in self._items() if self._node(i)["id"] == self._next_id and not i.isHidden()), None)
@@ -1095,6 +1125,17 @@ class StructureView(QWidget):
             if not source:
                 state.setStyleSheet(f"color: {PALETTE[teinte_de(node)[1]]};")
             column.addWidget(state)
+            axe = ('Rôle', 'Axe principal') in node.get('lines', ())
+            if axe and node["state"] == DOC_STATE:
+                refs = next((v.split(" ; ") for k, v in node["lines"] if k == "Sources"), [])
+                if refs:
+                    source_label = label("Document : " + refs[0] + (f" · +{len(refs)-1} source(s)" if len(refs)>1 else ""), "muted")
+                    source_label.setToolTip("\n".join(refs))
+                    column.addWidget(source_label)
+                if getattr(self, "_lifecycle_state", "active") == "active":
+                    ajout = link("Préparer une idée pour cet axe")
+                    ajout.clicked.connect(lambda _checked=False, cible=node: self._ajouter_idee(cible))
+                    column.addWidget(ajout)
             # Une action prépare la demande existante, avec l'élément concerné ;
             # aucun appel IA avant l'envoi, aucune modification avant confirmation.
             cartes = self._actions_pour(node)[:2] if not source and getattr(self, "_lifecycle_state", "active") == "active" else []
@@ -1124,7 +1165,7 @@ class StructureView(QWidget):
                     continue
                 target = preuves.body_layout if caption in ("Sources", "Origine et décisions", "Preuve d’origine") else column
                 target.addSpacing(4)
-                target.addWidget(label(caption, "muted"))
+                target.addWidget(label("Selon le document : " + caption if axe and node["state"] == DOC_STATE and caption not in ("Sources", "Rôle", "État") else caption, "muted"))
                 value = label(sans_balises(texte))
                 value.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
                 target.addWidget(value)

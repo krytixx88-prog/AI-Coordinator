@@ -185,6 +185,12 @@ def test_five_documented_axes_in_first_960_view_with_proof_reachable(gui):
     view.page_scroll.verticalScrollBar().setValue(0);gui.app.processEvents()
     axes=[i for i in view._items() if ('Rôle','Axe principal') in view._node(i).get('lines',())]
     assert len(axes)==5
+    assert view.tree.documentary_context and view.progress.text()=="Repères documentaires à confirmer"
+    assert view.tree.currentItem() in axes and view._node(view.tree.currentItem())["label"]=="G1 Autonomie intelligente"
+    from PySide6.QtWidgets import QLabel, QPushButton
+    labels = [l.text() for l in view.detail.widget().findChildren(QLabel)]
+    assert any("Document : ROADMAP.md:" in text for text in labels)
+    assert any(button.text()=="Préparer une idée pour cet axe" for button in view.detail.widget().findChildren(QPushButton))
     for item in axes:
         rect=view.tree.visualItemRect(item)
         top=view.tree.viewport().mapTo(view.page_scroll.viewport(),rect.topLeft()).y()
@@ -196,4 +202,12 @@ def test_five_documented_axes_in_first_960_view_with_proof_reachable(gui):
     assert 0<=pos<view.page_scroll.viewport().height()
     view.proof_details.set_expanded(True);gui.app.processEvents()
     assert view.analysis.isVisible() and view.steps.isVisible()
+    # Synthetic mixed view: a measured percentage has its own heading; the
+    # documentary row states must no longer disappear behind that heading.
+    av = data["avancement"]
+    mixed = {**data, "couverture": "complete", "avancement": {**av, "total": 2,
+             "presentation": {**(av.get("presentation") or av),"projet_pct":50,"pct_affiche":50,
+                              "total":2,"prouvees":1,"ouvertes":1}}}
+    view.update_structure(project,mixed);gui.app.processEvents()
+    assert not view.tree.documentary_context and view.figure.text()=="50 %"
     assert not gui.prompts and not gui.vm.coordination.runs.runs()

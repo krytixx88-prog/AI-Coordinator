@@ -25,6 +25,8 @@ from ..widgets.action_card import ActionCard, CardGrid
 from ..widgets.disclosure_row import DisclosureRow
 from ..widgets.health_row import TITRE as ANALYSE, HealthRow, HealthTile
 from pathlib import Path
+from datetime import datetime
+import re
 from ..workers import TaskRunner
 from ..widgets.facts import TEINTES, longueur, poser_etat
 from ..widgets.icons import icon, pixmap
@@ -74,6 +76,41 @@ def compact_objective(text: str, limit: int = 100) -> str:
     if len(text) <= limit:
         return text
     return (text[:limit].rsplit(" ", 1)[0] or text[:limit]).rstrip(" ,;.") + "…"
+
+
+def documented_objective(text: str) -> str:
+    """The first complete objective as written, without the following technical plan."""
+    plain = " ".join(sans_balises(text).split())
+    # The source extractor already bounds the text. Do not invent a new
+    # objective or cut the first complete sentence at a generic title.
+    return re.split(r"(?<=[.!?])\s+", plain, maxsplit=1)[0]
+
+
+def pending_mission_context(run: dict, now: dict, title: str) -> tuple[str, str]:
+    """Time and original evidence, not a claim that the old result is current."""
+    date = ""
+    stamp = run.get("created_at")
+    if type(stamp) in (int, float):
+        try:
+            date = " · ouverte le " + datetime.fromtimestamp(stamp).strftime("%d/%m/%Y")
+        except (OverflowError, OSError, ValueError):
+            pass
+    # Prefer the exact current reconciliation when the service has one.
+    if now.get("title") in ("Résolue hors de l'application", "Travail déjà dans votre projet"):
+        lines = now.get("lines") or []
+        return "Mission : " + now["title"] + date, compact_objective(lines[0], 150) if lines else title
+    review = run.get("review") or {}
+    criteria = [c for c in review.get("criteria", []) if isinstance(c, dict) and c.get("status") in ("unmet", "unverified", "unknown")]
+    facts = []
+    if (run.get("message") or "").startswith("Vérifications non concluantes"):
+        facts.append("Vérifications non concluantes")
+    if criteria:
+        facts.append(f"Contrôle d'origine : {len(criteria)} critère{'s' if len(criteria) > 1 else ''} sans validation")
+    if facts:
+        facts.append("Mission non livrée par l'application")
+    chantier = re.search(r"\b(?:élément|chantier)\s+([A-Z]\d+(?:\.\d+)*)\b", title, re.I)
+    subject = "Mission " + chantier[1] + " en attente de décision" if chantier else "Mission en attente de décision"
+    return subject + date, " · ".join(facts) if facts else compact_objective(title, 120)
 
 
 def manques_texte(tree: dict) -> str:
@@ -190,6 +227,10 @@ class DashboardView(QWidget):
         self._description = ""
         self._next = lambda: None
         self._point_is_priority = False
+        self._intent_available = False
+        self._intent_open = False
+        self._intent_user_choice = False
+        self._has_direction = False
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         zone = QScrollArea()
@@ -249,10 +290,10 @@ class DashboardView(QWidget):
         self.quick_actions = QWidget()
         quick = QHBoxLayout(self.quick_actions)
         quick.setContentsMargins(0, 0, 0, 0)
-        self.request_shortcut = link("Faire une demande ↓")
-        self.request_shortcut.setObjectName("PrimaryButton")
+        self.request_shortcut = link("Nouvelle demande")
+        self.request_shortcut.setObjectName("SoftButton")
         self.request_shortcut.clicked.connect(lambda: self._show_intent(zone))
-        self.actions_shortcut = link("Outils et actions ↓")
+        self.actions_shortcut = link("Outils rapides ↓")
         self.actions_shortcut.setObjectName("GhostButton")
         self.actions_shortcut.clicked.connect(lambda: self._show_actions(zone))
         quick.addWidget(self.request_shortcut)
@@ -319,7 +360,12 @@ class DashboardView(QWidget):
         card = QVBoxLayout(self.intent_card)
         card.setContentsMargins(12, 12, 12, 12)
         card.setSpacing(8)
-        card.addWidget(label("Quel résultat souhaitez-vous obtenir ?", "sectionTitle"))
+        enter_heading = QHBoxLayout()
+        enter_heading.addWidget(label("Quel résultat souhaitez-vous obtenir ?", "sectionTitle"), 1)
+        self.intent_fold_btn = link("Replier")
+        self.intent_fold_btn.clicked.connect(self._fold_intent)
+        enter_heading.addWidget(self.intent_fold_btn)
+        card.addLayout(enter_heading)
         self.intent_frame = QFrame()
         self.intent_frame.setObjectName("InputFrame")
         inside = QVBoxLayout(self.intent_frame)
@@ -419,7 +465,8 @@ class DashboardView(QWidget):
         self._pilotage.setContentsMargins(12, 8, 12, 8)
         self._pilotage.setSpacing(5)
         pilot_title = QHBoxLayout()
-        pilot_title.addWidget(label("Où en est le projet", "sectionTitle"), 1)
+        self.pilot_title = label("Prochaine action", "sectionTitle")
+        pilot_title.addWidget(self.pilot_title, 1)
         self._pilotage.addLayout(pilot_title)
         self.mission_summary = label("", "subtitle")
         self.all_missions_btn = link("Toutes les missions")
@@ -449,19 +496,29 @@ class DashboardView(QWidget):
             self._details_layout.addWidget(widget, 1)
         for widget in (self.blockers_row, self.point):
             body.removeWidget(widget)
-        self._pilotage.addWidget(self.point)
-        # A concurrent intervention must not bury the project's own objective.
+        # A separate, primary objective remains readable even with a historic
+        # decision in the mission registry. Its button only opens Structure.
         self.roadmap_line = QWidget()
         route = QHBoxLayout(self.roadmap_line)
         route.setContentsMargins(0, 0, 0, 0)
         route.setSpacing(8)
-        self.roadmap_label = label("", "subtitle")
-        self.roadmap_btn = link("Voir la structure")
+        self.roadmap_label = label("", "cardTitle")
+        self.roadmap_source = label("", "muted")
+        objective_text = QVBoxLayout()
+        objective_text.setSpacing(3)
+        objective_text.addWidget(self.roadmap_label)
+        objective_text.addWidget(self.roadmap_source)
+        self.roadmap_btn = link("Examiner la feuille de route")
+        self.roadmap_btn.setObjectName("PrimaryButton")
         self.roadmap_btn.clicked.connect(self.next_step_requested.emit)
-        route.addWidget(self.roadmap_label, 1)
+        route.addLayout(objective_text, 1)
         route.addWidget(self.roadmap_btn, 0, Qt.AlignmentFlag.AlignTop)
         self._pilotage.addWidget(self.roadmap_line)
         self.roadmap_line.hide()
+        self.mission_heading = label("Suivi des missions", "eyebrow")
+        self.mission_heading.hide()
+        self._pilotage.addWidget(self.mission_heading)
+        self._pilotage.addWidget(self.point)
         self._pilotage.addWidget(self.blockers_row)
         self.pilotage_more = DisclosureRow("Avancement et missions", show_top_hairline=False)
         self.pilotage_more.meta_label.setWordWrap(True)
@@ -524,9 +581,30 @@ class DashboardView(QWidget):
 
     # ---------------------------------------------------------------- demande
 
+    def _sync_intent(self) -> None:
+        # A known direction deserves the first viewport. The same editable
+        # composer (and its policy) is one click away, never a new workflow.
+        show = self._intent_available and (self._intent_open or not self._has_direction and not self._intent_user_choice)
+        self.intent_card.setVisible(show)
+        self.request_shortcut.setText("Reprendre le brouillon" if not show and self.intent_input.toPlainText().strip() else "Nouvelle demande")
+        self.intent_fold_btn.setVisible(self._has_direction)
+
+    def _fold_intent(self) -> None:
+        self._intent_open = False
+        self._intent_user_choice = True
+        self.keep_draft()
+        self._sync_intent()
+
     def _show_intent(self, zone: QScrollArea) -> None:
+        if not self._intent_available:
+            return
+        self._intent_open = True
+        self._intent_user_choice = True
+        self._sync_intent()
+        self._body.activate()
         self.intent_input.setFocus(Qt.FocusReason.ShortcutFocusReason)
-        zone.verticalScrollBar().setValue(self.intent_card.mapTo(zone.widget(), QPoint()).y() - 8)
+        QTimer.singleShot(0, self.intent_card, lambda: zone.verticalScrollBar().setValue(
+            self.intent_card.mapTo(zone.widget(), QPoint()).y() - 8))
 
     def _show_actions(self, zone: QScrollArea) -> None:
         first = self.actions_grid.first_card
@@ -545,6 +623,9 @@ class DashboardView(QWidget):
         return super().eventFilter(watched, event)
 
     def _typed(self) -> None:
+        # Do not let a background roadmap refresh hide a draft being entered.
+        if self.intent_input.toPlainText().strip():
+            self._intent_open = True
         self._mesurer()
         self._draft_timer.start()
 
@@ -596,6 +677,9 @@ class DashboardView(QWidget):
                 self._reset_health(None)
             self._project_id = None
             self._project_root = ''
+            self._intent_available = False
+            self._has_direction = False
+            self.objective.show()
             self.objective.setText("Ajoutez un projet pour commencer. Rien n'est modifié dans vos dossiers.")
             return
         project = snap.project
@@ -610,19 +694,24 @@ class DashboardView(QWidget):
         scope = (project.project_id, os.path.normcase(os.path.abspath(self._project_root))) if self._project_root else (project.project_id, "")
         if scope != self._health_scope:
             self._reset_health(scope)
-        self.hero_subtitle.setText("  ·  ".join(filter(None, (
-            branch, self._project_root))))
+        self.hero_subtitle.setText("  ·  ".join(filter(None, (branch, self._project_root))))
+        self.hero_subtitle.setToolTip(self._project_root)
+        self.project_combo.setToolTip("Changer de projet\nDossier : " + self._project_root)
         self.branch_mark.setVisible(bool(branch))
         if project.project_id != self._project_id:
             if self._draft_timer.isActive():
                 self.keep_draft()
             self._project_id = project.project_id
+            self._has_direction = False
+            self._intent_open = bool((home.saved_intent_draft or "").strip())
+            self._intent_user_choice = False
             self.politique.oublier()
             self.pilotage_more.set_expanded(False)
             self.set_draft(home.saved_intent_draft)
             self._lire_politique()
-        self.intent_card.setVisible(home.scoping_available and self._lifecycle_state == "active")
-        self.request_shortcut.setVisible(home.scoping_available and self._lifecycle_state == "active")
+        self._intent_available = bool(home.scoping_available and self._lifecycle_state == "active")
+        self._sync_intent()
+        self.request_shortcut.setVisible(self._intent_available)
         self.blockers_row.setVisible(bool(home.blockers))
         blockers_key = (self._health_scope, tuple((b.title, b.detail, b.target_view) for b in home.blockers))
         if blockers_key != getattr(self, "_blockers_key", None):
@@ -646,7 +735,10 @@ class DashboardView(QWidget):
             widget.setVisible(data is not None)
         if data is None:
             self._point_is_priority = False
+            self._has_direction = False
+            self._sync_intent()
             self.objective.setText(self._description or "Objectif non défini.")
+            self.objective.show()
             self.progress_box.show_state("Avancement du projet", None, "Référentiel non disponible.", "Voir la structure")
             self.progress_box.open_btn.show()
             self.progress_box.value.setText("Inconnu")
@@ -654,6 +746,8 @@ class DashboardView(QWidget):
             self.point.hide()
             self.point_context.hide()
             self.roadmap_line.hide()
+            self.mission_heading.hide()
+            self.pilot_title.setText("Situation du projet")
             self.pilotage_more.set_title("Avancement et missions", meta="Inconnu")
             self.mission_box.hide()
             self.mission_summary.setText("Missions : état non disponible.")
@@ -684,6 +778,9 @@ class DashboardView(QWidget):
         self.next_label.show()
         self.point_context.hide()
         self.roadmap_line.hide()
+        self.mission_heading.hide()
+        self.pilot_title.setText("Prochaine action")
+        self.objective.show()
         av, base = tree["avancement"], data["base"]
         if data.get("partial"):
             self.about_row.hide()
@@ -795,8 +892,10 @@ class DashboardView(QWidget):
         elif documented and tree.get("roadmap_preview") and (not tree.get("next_id") or tree.get("next_state") == "À actualiser"):
             first = tree["roadmap_preview"][0]
             excerpt = sans_balises(first["text"])
-            self._point(f"Priorité documentée (à confirmer) : {excerpt[:135]}{'…' if len(excerpt) > 135 else ''}",
-                        "Voir la feuille de route", self.next_step_requested.emit)
+            self._point(documented_objective(excerpt), "Examiner la feuille de route", self.next_step_requested.emit)
+            self.point_context.setText(f"Objectif documenté · à confirmer · {first['source']}:{first['line']}")
+            self.point_context.setToolTip(repere_texte(first))
+            self.point_context.show()
             # Le repère prioritaire reste dans le bandeau, pas une seconde fois dans l'avancement.
             self.progress_box.detail.setText("\n".join(line for line in self.progress_box.detail.text().splitlines()
                                                         if not line.startswith("Priorité documentée")))
@@ -821,14 +920,38 @@ class DashboardView(QWidget):
         if (run is not None or tree["waiting"]) and getattr(self, "_lifecycle_state", "active") == "active":
             preview = tree.get("roadmap_preview") or []
             if documented and preview and (not tree.get("next_id") or tree.get("next_state") == "À actualiser"):
-                self.roadmap_label.setText("Priorité documentée (à confirmer) : " + compact_objective(preview[0]["text"]))
-                self.roadmap_label.setToolTip(repere_texte(preview[0]))
+                first = preview[0]
+                self.roadmap_label.setText(documented_objective(first["text"]))
+                self.roadmap_label.setToolTip(repere_texte(first))
+                self.roadmap_source.setText(f"Objectif documenté · à confirmer · {first['source']}:{first['line']}")
+                self.roadmap_btn.setText("Examiner la feuille de route")
                 self.roadmap_line.show()
             elif tree.get("next"):
-                self.roadmap_label.setText("Prochaine étape du référentiel : " + compact_objective(tree["next"])
-                                          + (" · " + tree["next_state"] if tree.get("next_state") else ""))
+                self.roadmap_label.setText(documented_objective(tree["next"]))
                 self.roadmap_label.setToolTip(sans_balises(tree["next"]))
+                self.roadmap_source.setText("Étape du référentiel" + (" · " + tree["next_state"] if tree.get("next_state") else ""))
+                self.roadmap_btn.setText("Voir le chantier")
                 self.roadmap_line.show()
+            if not self.roadmap_line.isHidden():
+                self.mission_heading.setText(("Suivi des missions" + (" · " + " · ".join(parts) if parts else ""))
+                                             if run is not None else "Proposition en attente")
+                self.mission_heading.show()
+                # The long project description remains in Description du projet.
+                self.objective.setToolTip(self.objective.text())
+                if not data.get("partial") and self.about_row.isVisible():
+                    self.objective.hide()
+                self.next_btn.setObjectName("SoftButton")
+                self.next_btn.style().unpolish(self.next_btn)
+                self.next_btn.style().polish(self.next_btn)
+        if not data.get("partial"):
+            self._has_direction = bool((tree.get("next") or documented and tree.get("roadmap_preview"))
+                                       and getattr(self, "_lifecycle_state", "active") == "active" and not is_operation)
+            if self._has_direction and self.about_row.isVisible():
+                self.objective.hide()
+                self.hero_subtitle.setText(base.get("branch") or "Dossier du projet")
+                self.hero_subtitle.setToolTip(self._project_root)
+            self._sync_intent()
+        self.pilot_title.setText("Prochaine action" if not self.roadmap_line.isHidden() or self.next_btn.text() else "Situation actuelle")
         self.pilotage_more.set_title("Avancement et missions", meta=self.progress_box.value.text())
 
         if getattr(self, "_lifecycle_state", "active") == "completed" and not active:
@@ -863,11 +986,16 @@ class DashboardView(QWidget):
             same_priority = priority_run is not None and priority_run["id"] == run["id"]
             if same_priority:
                 # Le point indique l'intervention et son bouton, la fiche conserve l'objet et les preuves.
-                self.next_label.setText("Votre décision est attendue." if decision else
-                                        "Mission bloquée." if obstacle else
-                                        "Livraison à examiner pour intégration." if pending else
-                                        "Présence dans le projet à vérifier.")
-                self.point_context.setText(compact_objective(title(run), 90))
+                if decision:
+                    sentence, facts = pending_mission_context(run, now, title(run))
+                    self.next_label.setText(sentence)
+                    self.point_context.setText(facts)
+                    self.next_btn.setText("Examiner la mission")
+                else:
+                    self.next_label.setText("Mission bloquée." if obstacle else
+                                            "Livraison à examiner pour intégration." if pending else
+                                            "Présence dans le projet à vérifier.")
+                    self.point_context.setText(compact_objective(title(run), 90))
                 self.point_context.setToolTip(sans_balises(title(run)))
                 self.point_context.show()
                 cadre, etat_detail = "Mission concernée", ""
@@ -909,12 +1037,12 @@ class DashboardView(QWidget):
 
         project = self._description
         if base["branch"]:   # la branche réelle, pas celle notée à l'ajout du projet
-            path = self.hero_subtitle.text().split("  ·  ")[-1]
-            self.hero_subtitle.setText(f"{base['branch']}  ·  {path}")
+            self.hero_subtitle.setText(f"{base['branch']}  ·  {self._project_root}")
             self.branch_mark.show()
         full = sans_balises(tree["vision"] or project or "")
         self.objective.setText(short(full, 120) if full else self.objective.text())
-        said, seen = [("Objectif", tree["vision_full"] or project), ("Nature", base["nature"]),
+        said, seen = [("Objectif", tree["vision_full"] or project), ("Dossier", self._project_root),
+                      ("Branche", base.get("branch", "")), ("Nature", base["nature"]),
                       ("Présentation du README", base["readme"])], set()
         facts = [(name, text) for name, text in said if text and not (text in seen or seen.add(text))]
         self._remplir(self.about_row, [(name, "ok", text) for name, text in facts])
