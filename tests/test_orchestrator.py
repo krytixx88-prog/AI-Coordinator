@@ -1569,3 +1569,35 @@ def test_explicit_delivery_without_any_change_cannot_be_delivered_even_if_forced
     run = world.runs.run(run_id)
     assert run['head_sha'] == run['base_sha']
     assert chain._deliver(run_id, {}, forced=True)[0] == 'attention'
+
+
+def test_planned_test_hint_preserves_context_and_does_not_transmit_private_arguments():
+    import orchestrator
+    command = [r'C:\Users\private\venv\Scripts\python.exe', '-m', 'pytest', '-q', '--import-mode', 'importlib', '-p', 'no:cacheprovider', 'tests/test_calc.py']
+    run = {'commands': [command, ['python','-m','pytest','-q','--import-mode=importlib','tests/test_calc.py'],
+                         ['python','-c','secret-value'], ['python','-m','pytest','-k','private-name']],
+           'baseline': [{'argv': command + ['--collect-only'], 'status': 'ready'}],
+           'tools': {'checks': [{'argv': ['python','-m','compileall','-q','.']}]}}
+    hints = orchestrator._planned_test_hint(run)
+    assert hints[:2] == ['pytest -q --import-mode=importlib -p no:cacheprovider tests/test_calc.py',
+                         'pytest -q --import-mode=importlib tests/test_calc.py']
+    assert hints.count(hints[0]) == 1
+    assert 'compileall' in hints[-1]
+    text = ' '.join(hints)
+    assert 'private' not in text and 'secret-value' not in text and '--collect-only' not in text
+    assert orchestrator._planned_test_hint({'commands': [orchestrator.AUTO]}) == []
+
+
+def test_build_transmits_planned_checks_without_changing_them(world):
+    import json
+    import orchestrator
+    seen = []
+    def build(cwd, prompt):
+        data, _ = json.JSONDecoder().raw_decode(prompt.split('\n\n--- DONN\u00c9ES ---\n', 1)[1])
+        seen.extend(data['verifications_prevues'])
+        good(cwd, prompt)
+    chain, run_id = world(Scripted('dev', build=build), Scripted('reviewer'))
+    original = chain.runs.run(run_id)['commands']
+    assert chain.execute(run_id) == 'delivered'
+    assert seen and any('pytest' in v for v in seen)
+    assert chain.runs.run(run_id)['commands'] == original
