@@ -42,6 +42,53 @@ def test_budget(checkout):
     assert list(sources.values()) == ['Original rules']
     assert missing == ['large.txt: source budget exceeded']
 
+
+def test_explicit_code_is_pinned_and_does_not_change_document_inventory(checkout):
+    from framing_sources import collect_named_code_sources
+    files = {'src/measure.py': 'def measure():\n    return 35\n',
+             'tests/test_measure.py': 'assert measure() == 35\n'}
+    _commit(checkout, files)
+    revision, docs = inventaire(checkout)
+    assert not set(files) & docs.keys()
+    (checkout / 'src/measure.py').write_text('UNCOMMITTED', encoding='utf-8')
+    result = collect_named_code_sources(checkout, revision, list(files), max_chars=500)
+    assert result['sources'] == {revision + ':' + name: text for name, text in files.items()}
+    assert not result['missing']
+    assert result['budget_reste'] == 500 - sum(len(text.encode('utf-8')) for text in files.values())
+    assert not set(files) & collect_project(checkout)['manifeste'].keys()
+
+
+def test_explicit_code_missing_or_too_large_is_not_a_partial_proof(checkout, monkeypatch):
+    import framing_sources as f
+    files = {'large.py': 'x' * 40, 'small.py': 'x = 1\n'}
+    _commit(checkout, files)
+    revision, _ = inventaire(checkout)
+    actual = f._git
+    oid = actual(checkout, 'rev-parse', 'HEAD:large.py').stdout.decode().strip()
+    def checked(root, *argv):
+        assert argv != ('cat-file', 'blob', oid), 'too large source should not be read'
+        return actual(root, *argv)
+    monkeypatch.setattr(f, '_git', checked)
+    result = f.collect_named_code_sources(checkout, revision, ['large.py','small.py','absent.py'], max_chars=8)
+    assert result['sources'] == {revision + ':small.py': files['small.py']}
+    assert [s.split(':', 1)[0] for s in result['missing']] == ['large.py','absent.py']
+    assert result['budget_reste'] == 2
+
+
+def test_explicit_code_does_not_read_archives_traversal_or_secret_material(checkout):
+    from framing_sources import collect_named_code_sources
+    fake = 'gh' + 'p_' + 'X' * 32
+    files = {'archives/old.py': 'OLD', '.local/private.py': 'PRIVATE',
+             'secret.py': 'SECRET', 'src/exposed.py': 'key = ' + repr(fake),
+             'src/binary.py': 'x\0y', 'src/public.py': 'def hello(): return 1\n'}
+    _commit(checkout, files)
+    revision, _ = inventaire(checkout)
+    paths = [*files, '../src/public.py','/src/public.py','C:/src/public.py','src/./public.py']
+    result = collect_named_code_sources(checkout, revision, paths, max_chars=500)
+    assert result['sources'] == {revision + ':src/public.py': files['src/public.py']}
+    assert len(result['missing']) == len(paths) - 1
+    assert fake not in str(result)  # do not leak even within the diagnostics
+
 @pytest.mark.parametrize('path', ['../outside', '/outside', 'C:/outside', 'a\\b'])
 def test_invalid_path(checkout, path):
     with pytest.raises(ValueError):

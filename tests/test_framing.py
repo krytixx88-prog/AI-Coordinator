@@ -329,6 +329,81 @@ def _manifest_world(world, docs, *, method=None, precedents=None):
     return manifest, seen[-1]
 
 
+
+def test_bounded_correction_cites_both_exact_code_files_before_generic_docs(world):
+    from test_orchestrator import sh
+    targets = {'src/core/tableaux.py': 'def mesure():\n    return 40\n',
+               'tests/test_tableaux.py': 'def test_mesure():\n    assert mesure() == 35\n'}
+    docs = {'AGENTS.md': 'R\u00e8gle : conserver les tests.', 'TASKS.md': 'Autres chantiers. ' * 1000,
+            'docs/ROADMAP.md': 'Autres travaux. ' * 1500}
+    for name, content in (targets | docs).items():
+        path = world.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding='utf-8')
+    sh(world.root, 'add', '--', *(targets | docs))
+    sh(world.root, 'commit', '-m', 'sources exactes')
+    revision = sh(world.root, 'rev-parse', 'HEAD')
+    # The uncommitted file must never be used as evidence.
+    (world.root / 'src/core/tableaux.py').write_text('UNCOMMITTED', encoding='utf-8')
+    seen = []
+    def respond(cwd, prompt):
+        body = json.loads(prompt.rsplit('--- DONN\u00c9ES ---\n', 1)[1])
+        seen.append(body)
+        ids = [key for key, value in body['sources'].items()
+               if value['reference'].split(':', 1)[-1] in targets]
+        payload = {f: [] for f in Store.FRAMING_FIELDS + ('proposal','critique','choices','method')}
+        return payload | {'objective': 'Corriger le calcul', 'sources': ids, 'acceptance': ['35 attendu'],
+                          'lots': ['Corriger et tester'], 'etapes': ['1 | simple | src/core/tableaux.py, tests/test_tableaux.py | -']}
+    pool = AgentPool(world.tmp / 'explicit-agents.json', [Scripted('dev', frame=respond)])
+    pool.set_coordinator('dev')
+    method = {'text': '[exigences]\nM1 : garder les calculs exacts',
+              'items': [{'id': 'M1', 'state': 'actif', 'phase': 'exigences', 'text': 'Garder les calculs exacts'}]}
+    manifest = {}
+    fid, _ = reflect(world.store, world.project, world.root,
+                    'Corriger seulement src/core/tableaux.py et tests/test_tableaux.py : 35 attendu, garder les tests.',
+                    pool, method=method, manifest=manifest)
+    observed = {v['reference']: v['text'] for v in seen[0]['sources'].values()}
+    assert list(observed)[:2] == [revision + ':' + name for name in targets]
+    assert all(observed[revision + ':' + name] == value for name, value in targets.items())
+    assert revision + ':AGENTS.md' in observed and 'M1' in seen[0]['project_method']
+    assert set(world.store.framings(world.project)[-1]['payload']['sources']) == {revision + ':' + name for name in targets}
+    assert not set(targets) & manifest['sources'].keys()  # code is not an unchanged documentary proof
+    assert world.store.missions(world.project) == []
+
+
+def test_local_explicit_source_budget_cannot_be_bypassed_by_opportunistic_annex(world, monkeypatch):
+    import reflection
+    from test_orchestrator import sh
+    targets = {'src/large.py': 'x' * 3000, 'tests/test_large.py': 'assert True\n'}
+    for name, content in targets.items():
+        path = world.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding='utf-8')
+    sh(world.root, 'add', '--', *targets)
+    sh(world.root, 'commit', '-m', 'bounded code')
+    seen = []
+    class Local(Scripted):
+        local = True
+        def context_budget(self, mode=None):
+            return {'max_input_chars': 2000}
+    def respond(cwd, prompt):
+        body = json.loads(prompt.rsplit('--- DONN\u00c9ES ---\n', 1)[1])
+        seen.append((prompt, body))
+        assert 'src/large.py' in ' '.join(body['missing_sources'])
+        assert 'x' * 3000 not in prompt
+        return {key: [] for key in ('sources','requirements','assumptions','exclusions','risks',
+                                    'dependencies','questions','missing_sources')}
+    local = Local('local-cadre', frame=respond)
+    pool = AgentPool(world.tmp / 'explicit-local-agents.json', [local])
+    pool.set_coordinator(local.id)
+    fid, _ = reflect(world.store, world.project, world.root,
+                    'Corriger seulement src/large.py et tests/test_large.py et tester.', pool,
+                    method={'text':'R\u00e8gles actives', 'items': []})
+    assert seen and all('[Fichiers locaux autoris\u00e9s transmis comme contexte :]' in p for p,_ in seen)
+    payload = world.store.framings(world.project)[-1]['payload']
+    assert not payload['lots'] and any('src/large.py' in m for m in payload['missing_sources'])
+    assert world.store.missions(world.project) == []
+
 def test_reflection_manifest_distinguishes_survey_from_fully_transmitted_sources(world):
     docs = {'TASKS.md': '# Suivi\n- Travail',
             'README.md': 'Règle courte',

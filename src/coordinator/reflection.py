@@ -21,7 +21,7 @@ from pathlib import Path
 import mxc
 from agents import ADVANCED, ECONOMY, LEVELS, PREFERENCE_NON, READ, STANDARD, AgentError, appel_autorise, appliquer_voeu, gratuit_strict, voeu_gratuit
 from framing import analyze, conversation
-from framing_sources import selectionner_sources, utile_a, collect_project, inventaire, selection
+from framing_sources import selectionner_sources, utile_a, collect_project, inventaire, selection, collect_named_code_sources, CODE_SUFFIXES
 from local_history import prefix
 
 OPINION_SCHEMA = {
@@ -325,21 +325,35 @@ def _local_context_budget(agent):
 class _AgentProvider:
     """Adapts an agent to the provider contract of ``framing.analyze``."""
 
-    def __init__(self, agent, cwd, cancel, measures=None, watch=None, gratuit=''):
+    _EXPLICIT_NOTE = '\n[Fichiers locaux autoris\u00e9s transmis comme contexte :] Sources S ci-dessous ; ne pas annexer les fichiers absents.'
+
+    def __init__(self, agent, cwd, cancel, measures=None, watch=None, gratuit='', *, explicit_sources=False):
         self.gratuit = gratuit
         self.agent, self.cwd, self.cancel, self.measures, self.watch = agent, cwd, cancel, measures, watch
         self.context_budget = _local_context_budget(agent)
         self.compact_rules = bool(self.context_budget)
+        self.explicit_sources = explicit_sources and getattr(agent, 'local', False)
+        if self.explicit_sources and self.context_budget:
+            self.context_budget = {**self.context_budget, 'max_input_chars': max(
+                1, self.context_budget['max_input_chars'] - len(self._EXPLICIT_NOTE))}
+
+    def _prompt(self, rules, data):
+        if self.explicit_sources:
+            # Same marker used by the local adapter for a complete explicit
+            # context. Missing or rejected named files must not be appended
+            # behind the validated source list by its opportunistic reader.
+            rules += self._EXPLICIT_NOTE
+        return rules + '\n\n--- DONN\u00c9ES ---\n' + data
 
     def can_fit_synthesis(self, rules, data, schema):
         """Ask the local adapter for its exact hardware-bounded envelope."""
         check = getattr(self.agent, 'read_prompt_fits', None)
         if not self.context_budget or not callable(check):
             return False
-        return check(rules + '\n\n--- DONNÉES ---\n' + data, schema) is True
+        return check(self._prompt(rules, data), schema) is True
 
     def structured(self, rules, data, schema):
-        sent = rules + '\n\n--- DONNÉES ---\n' + data
+        sent = self._prompt(rules, data)
         agent = self.agent
         if self.watch is not None:
             self.watch(f'Consigne envoyée à {agent.label}, première réponse attendue')
@@ -501,27 +515,58 @@ def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None,
                                      int(local_budget['max_input_chars'] * cap_ratio)))
     else:
         source_budget = 6000 if surveyed else 30000
+    regles = ('AGENTS.md', 'CLAUDE.md', 'CONTRIBUTING.md')
+    # D65: the user's original words and corrections choose the evidence, not
+    # names that happen to occur in unrelated project documents.
+    sujet = sujet_demande(store, project_id, idea, parent_id)
+    from framing import _chain_files
+    mentions = sorted((p for p in _chain_files(sujet) if Path(p).suffix.lower() in CODE_SUFFIXES),
+                      key=lambda p: (sujet.replace('\\', '/').find(p), p))
+    messages = conversation(store, project_id, parent_id) if parent_id else []
+    premiere = messages[0] if messages else idea
+    # A new module requested by name is not a missing source. This focused
+    # route is for existing-code repair, not creation or generic discovery.
+    ciblee = (not surveyed and 1 <= len(mentions) <= 4 and simple_request(premiere)
+              and bool(re.search(r'\b(?:corrig(?:er|e|ez)|r[e\u00e9]par(?:er|e|ez)|fix|repair)\b', premiere, re.I)))
+    named = {'sources': {}, 'missing': [], 'budget_reste': 0}
+    document_budget = source_budget
+    if ciblee:
+        # The local provider already allows a larger hardware-supported window.
+        # Budget the named sources within that existing cap; chunking still
+        # decides whether the *whole* request and synthesis actually fit.
+        if local_budget is not None:
+            base, ceiling = local_budget.get('num_ctx'), local_budget.get('max_num_ctx')
+            if type(base) is int and type(ceiling) is int and ceiling > base:
+                expanded = local_budget['max_input_chars'] + 3 * (ceiling - base)
+                source_budget = max(source_budget, min(30000, int(expanded * 0.55)))
+        rule_budget = min(2000, max(500, source_budget // 5))
+        code_budget = max(0, source_budget - rule_budget)
+        named = collect_named_code_sources(root, revision, mentions, max_chars=code_budget)
+        document_budget = source_budget - code_budget + named['budget_reste']
     # The survey is distinct from full source transmission. Avoid sending
     # already covered structural rows twice, but don't exclude an incomplete
-    # survey from the existing source collection.
+    # survey from the existing source collection. A named correction reserves
+    # room for rules before unrelated project tracking documents.
     deja = set((method or {}).get('releve_documents', ())) - set((method or {}).get('releve_incomplet', ()))
-    if deja:
+    if deja or ciblee:
         autres = [c for c in selection(inventaire(root)[1]) if c not in deja]
-        donnees = collect_project(root, paths=autres, precedents=precedents, max_chars=source_budget)
+        if ciblee:
+            autres.sort(key=lambda c: Path(c).name not in regles)
+        donnees = collect_project(root, paths=autres, precedents=precedents, max_chars=document_budget)
     else:
-        donnees = collect_project(root, precedents=precedents, max_chars=source_budget)
+        donnees = collect_project(root, precedents=precedents, max_chars=document_budget)
     if donnees['revision'] != revision or donnees['etat']['revision'] != revision:
         raise ValueError('La révision du projet a changé pendant la collecte. Aucun appel de cadrage effectué.')
-    regles = ('AGENTS.md', 'CLAUDE.md', 'CONTRIBUTING.md')      # rules are never cut on full-context agents
-    # D65: a correction keeps the first request's words; what the user added since also chooses the passages.
-    sujet = sujet_demande(store, project_id, idea, parent_id)
-    absent = list(donnees['missing'])
+    absent = [*named['missing'], *donnees['missing']]
     if local_budget is not None:
-        sources, omises = selectionner_sources(sujet, donnees['sources'], max_chars=source_budget, regles=regles)
+        sources, omises = selectionner_sources(sujet, donnees['sources'], max_chars=document_budget, regles=regles)
         absent.extend(omises)
     else:
         sources = {nom: texte if nom.rsplit('/', 1)[-1].rsplit(':', 1)[-1] in regles else utile_a(sujet, texte)
                    for nom, texte in donnees['sources'].items()}
+    # Named code is whole and pinned, never compacted as generic prose or
+    # counted as documentary reuse. It owns actual source IDs in this framing.
+    sources = {**named['sources'], **sources}
     if niveau_operation is not None and niveau_operation < ADVANCED:
         from exigences import SURETE
         if any(SURETE.search(reference + ' ' + texte) for reference, texte in sources.items()):
@@ -542,8 +587,9 @@ def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None,
     with snapshot(root, revision) as (folder, files):
         framing_id, agent = _call(
             pool, agent, lambda selected: analyze(
-                store, project_id, idea, sources, [],
-                _AgentProvider(selected.lighter() if light else selected.written_once(), folder, cancel, measures, watch, voeu),
+                store, project_id, idea, sources, named['missing'],
+                _AgentProvider(selected.lighter() if light else selected.written_once(), folder, cancel, measures, watch, voeu,
+                               explicit_sources=ciblee),
                 parent_id=parent_id, gratuit=voeu, repair=True, tools=tools, method=method, on_rejected=rejected,
                 snapshot={'revision': revision, 'files': files, 'absent': absent}, partie=partie),
             cancel, select=lambda excluded: choisir(excluded).agent,

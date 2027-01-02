@@ -702,6 +702,74 @@ def selectionner_sources(demande, sources, *, max_chars, regles=('AGENTS.md', 'C
     return retenues, omises
 
 
+
+# Only explicitly named programming sources, not a second project/document inventory.
+CODE_SUFFIXES = frozenset({'.py', '.js', '.ts', '.jsx', '.tsx', '.java', '.kt', '.cs', '.rs', '.go',
+                           '.c', '.cc', '.cpp', '.h', '.hpp', '.ps1', '.sh'})
+_CODE_ASIDE = ASIDE | {'.git', '.github', '.local', '.venv', 'secrets', 'credentials', 'quarantaine',
+                       'telemetrie', 'telemetry', 'security', 'private'}
+_CODE_SECRET = re.compile(r'(?:^|[_.-])(?:secret|credentials?|password|private[_-]?key|token)(?:[_.-]|$)', re.I)
+
+
+def collect_named_code_sources(root, revision, paths, *, max_chars):
+    """Exact committed code expressly named by the user, outside documentary reuse.
+
+    Give only whole safe sources or an explicit absence. A code excerpt cannot
+    establish that a defect or its test has been inspected in full.
+    """
+    from framing import _redact_text
+
+    if type(max_chars) is not int or not 0 <= max_chars <= 30000:
+        raise ValueError('Invalid source budget')
+    if not re.fullmatch(r'[0-9a-f]{40}(?:[0-9a-f]{24})?', revision):
+        raise ValueError('Invalid source revision')
+    requested = list(dict.fromkeys(paths))
+    entries = {}
+    for record in _arbre(str(root), revision).split(b'\0'):
+        if not record:
+            continue
+        meta, raw_path = record.split(b'\t', 1)
+        chemin = raw_path.decode('utf-8', 'surrogateescape')
+        if chemin in requested:
+            entries[chemin] = meta.decode('ascii').split()
+    sources, missing, restant = {}, [], max_chars
+    for chemin in requested:
+        p = PurePosixPath(chemin)
+        if (p.is_absolute() or str(p) != chemin or not p.parts or ':' in chemin or '\\' in chemin
+                or '..' in p.parts or p.suffix.lower() not in CODE_SUFFIXES
+                or set(part.lower() for part in p.parts[:-1]) & _CODE_ASIDE
+                or any(part.lower().startswith('.env') or _CODE_SECRET.search(part) for part in p.parts)
+                or any(0xDC80 <= ord(c) <= 0xDCFF for c in chemin)):
+            missing.append(chemin + ': source explicite non admissible')
+            continue
+        entry = entries.get(chemin)
+        if not entry or len(entry) != 4 or entry[0] not in ('100644', '100755') or entry[1] != 'blob' or not entry[3].isdigit():
+            missing.append(chemin + ': source explicite indisponible dans la revision')
+            continue
+        oid, taille = entry[2], int(entry[3])
+        if taille > restant:
+            missing.append(chemin + ': source explicite hors budget (contenu non transmis)')
+            continue
+        try:
+            data = _git(root, 'cat-file', 'blob', oid).stdout
+        except (OSError, ValueError, subprocess.SubprocessError):
+            missing.append(chemin + ': source explicite indisponible localement')
+            continue
+        try:
+            texte = data.decode('utf-8')
+        except UnicodeDecodeError:
+            texte = ''
+        if len(data) != taille or not texte.strip() or b'\0' in data:
+            missing.append(chemin + ': source explicite illisible')
+            continue
+        if _redact_text(texte) != texte:
+            missing.append(chemin + ': source explicite contenant des informations masquees')
+            continue
+        sources[revision + ':' + chemin] = texte
+        restant -= taille
+    return {'sources': sources, 'missing': missing, 'budget_reste': restant}
+
+
 def collect_project(root, *, max_chars=30000, paths=None, precedents=None):
     """Bounded, progressive collection with a manifest and optional reuse.
 
