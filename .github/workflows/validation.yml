@@ -23,6 +23,13 @@ on:
           - windows-2025
           - windows-11-arm
 
+  workflow_call:
+    inputs:
+      automatic_scope:
+        description: 'Mode cible automatique obligatoire pour un appel push/PR'
+        required: true
+        type: boolean
+
 permissions:
   contents: read
 
@@ -32,11 +39,13 @@ concurrency:
 
 jobs:
   plan:
-    if: github.event_name == 'workflow_dispatch' && github.event.repository.private == false
+    if: github.event.repository.private == false && ((github.event_name == 'workflow_dispatch' && !inputs.automatic_scope) || (inputs.automatic_scope && (github.event_name == 'push' || github.event_name == 'pull_request')))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
+      run_tests: ${{ steps.plan.outputs.run_tests }}
+      reference_files: ${{ steps.plan.outputs.reference_files }}
       mode: ${{ steps.plan.outputs.mode }}
       total_files: ${{ steps.plan.outputs.total_files }}
       group_count: ${{ steps.plan.outputs.group_count }}
@@ -48,6 +57,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: ${{ inputs.automatic_scope && '0' || '1' }}
 
       - uses: actions/setup-python@v5
         with:
@@ -69,6 +79,8 @@ jobs:
         env:
           TEST_FILES: ${{ inputs.test_files }}
           TOTAL_RUNNERS: ${{ inputs.runners }}
+          CI_AUTOMATIC_SCOPE: ${{ inputs.automatic_scope && 'true' || 'false' }}
+          CI_DIFF_BASE: ${{ github.event_name == 'push' && github.event.before || github.event.pull_request.base.sha }}
         run: |
           python .github/scripts/plan_ci_groups.py \
             --root . \
@@ -83,9 +95,13 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+      - name: Automatic scope not qualified (no Windows tests launched)
+        if: steps.plan.outputs.run_tests == 'false'
+        run: exit 1
+
   tests:
     needs: plan
-    if: github.event_name == 'workflow_dispatch' && github.event.repository.private == false
+    if: needs.plan.outputs.run_tests == 'true' && github.event.repository.private == false && ((github.event_name == 'workflow_dispatch' && !inputs.automatic_scope) || (inputs.automatic_scope && (github.event_name == 'push' || github.event_name == 'pull_request')))
     # Windows 11 is what users have (including targeted isolation tests): unlike Windows Server, it lets a confined program open NUL and name its own folder,
     # which Git needs. The walls are tested there as they are, no right is added to the machine.
     runs-on: ${{ matrix.isolated_host == 'true' && 'windows-11-arm' || inputs.windows_image || 'windows-2022' }}
@@ -97,6 +113,7 @@ jobs:
       QT_QPA_PLATFORM: offscreen
       GROUP_NAME: ${{ matrix.group }}
       GROUP_FILES: ${{ matrix.files }}
+      REFERENCE_FILES: ${{ needs.plan.outputs.reference_files }}
       COLLECT_REFERENCE: ${{ matrix.collect_reference }}
       PLAN_MODE: ${{ needs.plan.outputs.mode }}
     steps:
@@ -160,8 +177,9 @@ jobs:
         shell: pwsh
         run: |
           $collectFiles = @()
-          if ($env:PLAN_MODE -eq 'targeted' -and $env:GROUP_FILES) {
-            $collectFiles = @($env:GROUP_FILES.Trim() -split '\s+')
+          if ($env:PLAN_MODE -eq 'targeted') {
+            if (-not $env:REFERENCE_FILES) { throw 'Targeted scope has no attested reference files' }
+            $collectFiles = @($env:REFERENCE_FILES.Trim() -split '\s+')
             foreach ($file in $collectFiles) {
               if ($file -notmatch '^(?:[A-Za-z0-9_-]+/)*test_[A-Za-z0-9_]+\.py$' -or -not (Test-Path -LiteralPath $file -PathType Leaf)) {
                 throw "Invalid test file: $file"
@@ -227,7 +245,7 @@ jobs:
 
   report:
     needs: [plan, tests]
-    if: always() && github.event_name == 'workflow_dispatch' && needs.plan.result == 'success' && github.event.repository.private == false
+    if: always() && needs.plan.result == 'success' && needs.plan.outputs.run_tests == 'true' && github.event.repository.private == false && ((github.event_name == 'workflow_dispatch' && !inputs.automatic_scope) || (inputs.automatic_scope && (github.event_name == 'push' || github.event_name == 'pull_request')))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

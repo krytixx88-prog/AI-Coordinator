@@ -87,6 +87,13 @@ def test_no_false_success(case, result):
     assert check(case)['etat'] == 'local_non_valide'
 
 
+def test_legacy_relay_never_starts_an_automatic_full_suite(case, monkeypatch):
+    monkeypatch.setattr(relay, 'choisir_tests', lambda root, changed:
+                        {'portee': 'entiere', 'tests': ['test_example.py'], 'raison': 'risque critique'})
+    assert check(case)['etat'] == 'jalon_requis'
+    assert not case.calls
+
+
 def test_delay(case):
     from datetime import datetime
     now = datetime.fromisoformat(case.run['created_at']).timestamp()

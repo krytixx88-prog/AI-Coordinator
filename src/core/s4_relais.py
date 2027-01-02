@@ -365,6 +365,9 @@ def relay(engine, number, delay, read=read_run, sleep=time.sleep):
             changed = [p for p in engine.git(clone, 'diff-tree', '--no-commit-id', '-r',
                                              '--name-only', '-z', *revisions).split(chr(0)) if p]
             choice = choisir_tests(clone, changed)
+            if choice['portee'] == 'entiere':
+                decision = state()
+                return outcome(decision) if decision != 'local' else dict(info, etat='jalon_requis', raison=choice['raison'])
             commands = _targeted(clone, detect_commands(clone), choice)
             if not commands or not all(pytest_head(c) for c in commands):
                 return dict(info, etat='aucun_pytest_compatible')

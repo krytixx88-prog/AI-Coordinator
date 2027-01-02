@@ -12,6 +12,7 @@ import json
 import os
 import re
 import sys
+import subprocess
 import time
 import urllib.error
 import urllib.request
@@ -224,6 +225,7 @@ def build_plan(
     repo_root: Path,
     *,
     test_files_raw: str = '',
+    split_targeted: bool = False,
     total_runners: int = DEFAULT_TOTAL_RUNNERS,
     history_path: Path | None = None,
     plan_start_epoch: float | None = None,
@@ -240,8 +242,12 @@ def build_plan(
         'timing_source': 'plan_start_fallback',
     }
 
-    if test_files_raw.strip():
+    targeted = bool(test_files_raw.strip())
+    if split_targeted and not targeted:
+        raise ValueError('Automatic mode requires a nonempty targeted selection')
+    if targeted:
         selected = validate_targeted_files(test_files_raw, repo_root)
+    if targeted and not split_targeted:
         groups = [{
             'name': 'targeted',
             'kind': 'targeted',
@@ -269,6 +275,11 @@ def build_plan(
             'groups': groups,
         }
 
+    if split_targeted:
+        if set(selected) >= set(all_files):
+            raise ValueError('Automatic mode cannot run the entire suite')
+        # Reuse the specialist grouping, only on the affected subset. No extra shard per class.
+        all_files = sorted(selected)
     gui_files = [f for f in all_files if f.startswith(GUI_PREFIX)]
     isolated_set = set(ISOLATED_FILES)
     isolated_files = [f for f in all_files if f in isolated_set and f not in gui_files]
@@ -278,6 +289,8 @@ def build_plan(
     min_required = specialist_count + (1 if parallel_files else 0)
     if min_required == 0:
         raise ValueError('No test files discovered')
+    if split_targeted:
+        total_runners = min_required
     if total_runners < min_required:
         raise ValueError(
             f'runners={total_runners} is insufficient: minimum {min_required} required '
@@ -340,7 +353,7 @@ def build_plan(
     plan_end = time.time() if plan_end_epoch is None else plan_end_epoch
     return {
         'schema_version': 2,
-        'mode': 'full',
+        'mode': 'targeted' if split_targeted else 'full',
         'plan_start_epoch': round(plan_start, 3),
         'plan_end_epoch': round(plan_end, 3),
         'run_created_at_epoch': ts.get('run_created_at_epoch'),
@@ -370,6 +383,96 @@ def group_requires_isolated_host(group: dict) -> bool:
     return group.get('kind') == 'process_isolated' or bool(set(group.get('files', ())) & set(ISOLATED_FILES))
 
 
+SHA = re.compile(r'^[0-9a-f]{40}$')
+
+
+def changed_paths(repo_root: Path, base: str, head: str) -> list[str] | None:
+    """Only a verified ancestor and exact checkout may name an automatic scope."""
+    if not SHA.fullmatch(base or '') or not SHA.fullmatch(head or '') or base == '0' * 40:
+        return None
+    def git(*args):
+        return subprocess.check_output(['git', '-C', str(repo_root), *args], timeout=15)
+    try:
+        if git('rev-parse', 'HEAD').decode('ascii').strip() != head:
+            return None
+        git('merge-base', '--is-ancestor', base, head)
+        raw = git('diff', '--name-only', '-z', '--no-renames', base, head, '--')
+        paths = raw.decode('utf-8', 'strict').split(chr(0))
+        if paths.pop() != '' or len(paths) != len(set(paths)):
+            return None
+        if any(not p or p.startswith('/') or '\\' in p or '..' in p.split('/') or ' -> ' in p
+               or any(ord(c) < 32 for c in p) for p in paths):
+            return None
+        return paths
+    except (OSError, ValueError, UnicodeError, subprocess.SubprocessError, IndexError):
+        return None
+
+
+def _s4_selector(root, changed):
+    # The application's sole selector. Do not copy its graph or infer scope from naming heuristics.
+    src = str(Path(root) / 'src')
+    if src not in sys.path:
+        sys.path.insert(0, src)
+    from ai_coordinator_paths import activate
+    activate(root)
+    from orchestrator import choisir_tests
+    return choisir_tests(root, changed)
+
+
+def select_automatic(repo_root, changed, selector=None):
+    """Bound the existing S4 selection: a missing/entire scope is never an automatic full run."""
+    available = set(discover_test_files(repo_root))
+    def result(files, status, reason, **extra):
+        return {'files': sorted(files), 'status': status, 'reason': reason,
+                'available_count': len(available), **extra}
+    if not changed:
+        return result([], 'non_qualifie', 'Difference Git absente ou non attestee; aucun test suppose valide.')
+    directly_changed_tests = set(changed) & available
+    try:
+        verdict = (selector or _s4_selector)(repo_root, changed)
+    except (OSError, RuntimeError, TypeError, ValueError, ImportError, AttributeError) as exc:
+        # Even if the selector cannot load, never fall back to a global plan.
+        return result([], 'non_qualifie', 'Selection S4 indisponible: ' + type(exc).__name__)
+    if (not isinstance(verdict, dict) or verdict.get('portee') not in ('liees','elargie','entiere')
+            or not isinstance(verdict.get('tests'), list) or not all(isinstance(t, str) for t in verdict['tests'])
+            or len(verdict['tests']) != len(set(verdict['tests'])) or not isinstance(verdict.get('raison'), str)):
+        return result([], 'non_qualifie', 'Selection S4 illisible; aucun test suppose valide.')
+    requested = set(verdict['tests'])
+    reason = verdict['raison']
+    if verdict['portee'] == 'entiere' or requested >= available:
+        # At most test files explicitly changed in this revision; leave the risk visible.
+        selected = directly_changed_tests if directly_changed_tests < available else set()
+        return result(selected, 'jalon_requis', reason, s4_scope=verdict['portee'])
+    if requested - available:
+        return result(requested & available, 'jalon_requis',
+                      reason + ' Fichiers hors du perimetre CI: ' + ', '.join(sorted(requested - available)),
+                      s4_scope=verdict['portee'])
+    return result(requested, 'cible' if requested else 'non_qualifie', reason,
+                  s4_scope=verdict['portee'])
+
+
+def automatic_plan(repo_root, base, head, *, history_path=None, plan_start_epoch=None, run_timestamps=None):
+    start = time.time() if plan_start_epoch is None else plan_start_epoch
+    choice = select_automatic(repo_root, changed_paths(repo_root, base, head))
+    # A targeted plan always uses a strict proper subset and the existing grouping function.
+    if choice['files']:
+        plan = build_plan(repo_root, test_files_raw=' '.join(choice['files']), split_targeted=True,
+                          history_path=history_path, plan_start_epoch=start, run_timestamps=run_timestamps)
+    else:
+        ts = run_timestamps or {}
+        # Deliberately do not call build_plan with an empty list: its manual empty scope means full.
+        plan = {'schema_version': 2, 'mode': 'targeted', 'groups': [], 'total_files': 0,
+                'total_runners_planned': 0, 'reference_collector_group': '',
+                'plan_start_epoch': round(start, 3), 'plan_end_epoch': round(time.time(), 3),
+                'timing_source': ts.get('timing_source','plan_start_fallback'),
+                'weight_source': 'none', 'balance_source': 'none'}
+    plan.update(selection_origin='automatic_s4', selected_files=choice['files'],
+                selection_status=choice['status'], selection_reason=choice['reason'],
+                diff_base=base, diff_head=head, available_count=choice['available_count'],
+                global_qualification=False, s4_scope=choice.get('s4_scope','unknown'))
+    return plan
+
+
 def main() -> int:
     plan_start = time.time()
     parser = argparse.ArgumentParser(description='Plan deterministic CI test groups.')
@@ -385,8 +488,16 @@ def main() -> int:
     parser.add_argument('--github-output', default=os.environ.get('GITHUB_OUTPUT', ''), help='GITHUB_OUTPUT file path')
     parser.add_argument('--skip-github-api', action='store_true', help='Skip fetching run created_at from GitHub API')
     args = parser.parse_args()
-    authorize_ci_scope(args.test_files, os.environ.get('GITHUB_ACTIONS') == 'true',
-                       os.environ.get('GITHUB_EVENT_NAME', ''))
+    automatic = os.environ.get('CI_AUTOMATIC_SCOPE') == 'true'
+    github = os.environ.get('GITHUB_ACTIONS') == 'true'
+    event = os.environ.get('GITHUB_EVENT_NAME', '')
+    if automatic:
+        if not github or event not in ('push', 'pull_request') or args.test_files.strip():
+            raise ValueError('Automatic CI requires a push/PR and may not receive manual test input')
+    else:
+        authorize_ci_scope(args.test_files, github, event)
+        if github and event != 'workflow_dispatch':
+            raise ValueError('CI push/PR requires automatic S4 scope, not manual test input')
 
     total_runners = parse_runners(args.runners)
     run_ts = None
@@ -395,14 +506,15 @@ def main() -> int:
             os.environ.get('GITHUB_REPOSITORY', ''),
             os.environ.get('GITHUB_RUN_ID', ''),
         )
-    plan = build_plan(
-        Path(args.root),
-        test_files_raw=args.test_files,
-        total_runners=total_runners,
-        history_path=Path(args.history) if args.history else None,
-        plan_start_epoch=plan_start,
-        run_timestamps=run_ts,
-    )
+    history = Path(args.history) if args.history else None
+    if automatic:
+        plan = automatic_plan(Path(args.root), os.environ.get('CI_DIFF_BASE', ''),
+                              os.environ.get('GITHUB_SHA', ''), history_path=history,
+                              plan_start_epoch=plan_start, run_timestamps=run_ts)
+    else:
+        plan = build_plan(Path(args.root), test_files_raw=args.test_files, total_runners=total_runners,
+                          history_path=history, plan_start_epoch=plan_start, run_timestamps=run_ts)
+        plan['selection_origin'] = 'manual'
     identity = ci_identity_from_env(Path(args.root))
     if identity is not None:
         plan['ci_identity'] = identity
@@ -423,12 +535,24 @@ def main() -> int:
         with open(args.github_output, 'a', encoding='utf-8') as out:
             out.write(f'matrix={json.dumps({"include": matrix_include}, ensure_ascii=False)}\n')
             out.write(f'mode={plan["mode"]}\n')
+            out.write(f'run_tests={"true" if plan["groups"] else "false"}\n')
+            reference_files = sorted({f for g in plan['groups'] for f in g['files']}) if plan['mode'] == 'targeted' else []
+            out.write(f'reference_files={" ".join(reference_files)}\n')
             out.write(f'total_files={plan["total_files"]}\n')
             out.write(f'group_count={len(plan["groups"])}\n')
             out.write(f'reference_collector_group={plan["reference_collector_group"]}\n')
             out.write(f'plan_start_epoch={plan["plan_start_epoch"]:.3f}\n')
             out.write(f'plan_end_epoch={plan["plan_end_epoch"]:.3f}\n')
             out.write(f'timing_source={plan["timing_source"]}\n')
+    if automatic:
+        # This is a scope result, not a verdict on tests not run.
+        message = (f"### Validation ciblee S4 : {plan['selection_status']}\n\n"
+                   f"{plan['total_files']}/{plan['available_count']} fichiers selectionnes.\n\n"
+                   f"{plan['selection_reason']}\n\nSuite complete non executee; qualification globale non etablie.\n")
+        if summary_path := os.environ.get('GITHUB_STEP_SUMMARY'):
+            with open(summary_path, 'a', encoding='utf-8') as out:
+                out.write(message)
+        print(message)
     print(json.dumps({
         'mode': plan['mode'],
         'total_runners_planned': plan['total_runners_planned'],

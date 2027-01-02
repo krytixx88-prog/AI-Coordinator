@@ -1,0 +1,16 @@
+name: Validation Windows ciblée (S4)
+
+on:
+  push:
+    branches: [developpement]
+  pull_request:
+    branches: [developpement]
+
+permissions:
+  contents: read
+
+jobs:
+  affected:
+    uses: ./.github/workflows/validation.yml
+    with:
+      automatic_scope: true

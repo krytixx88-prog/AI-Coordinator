@@ -15,7 +15,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from pytest_nodeid_helper import (JUNIT_NODEID_PROPERTY, JUNIT_CI_IDENTITY_PROPERTY, ci_identity_from_env,
-                                 encode_ci_identity, matching_ci_identity, valid_ci_identity)
+                                 encode_ci_identity, matching_ci_identity, valid_ci_identity, valid_environment_record)
 
 MAX_REPORT_BYTES = 64_000_000
 JUNIT_NAME_RE = re.compile(r'^junit-(.+)\.xml$')
@@ -427,6 +427,7 @@ def merge_reports(
             'files': len(assigned_files),
             'counts': junit_counts,
             'executed_unique_nodeids': len(nodeids_map),
+            'execution_environment': (executed['execution_environment'] if valid_environment_record(executed.get('execution_environment')) else None),
             'pytest_exit_code': effective_exit,
             'timing': timing,
             'issues': group_issues,
@@ -518,6 +519,13 @@ def merge_reports(
         'ok': ok,
         'mode': manifest['mode'],
         'coverage_scope': 'entire_suite' if manifest['mode'] == 'full' else 'selected_files',
+        'selection_origin': manifest.get('selection_origin','unknown'),
+        'selection_status': manifest.get('selection_status'),
+        'selection_reason': manifest.get('selection_reason'),
+        'diff_base': manifest.get('diff_base'),
+        'diff_head': manifest.get('diff_head'),
+        'global_qualification': False,  # execution of a suite cannot prove all operational qualification
+        'proof_reuse_performed': False,  # no inherited nodeid is counted as a current execution
         'total_runners_planned': manifest.get('total_runners_planned', len(planned_groups)),
         'reference_collector_group': manifest.get('reference_collector_group'),
         'balance_source': manifest.get('balance_source'),
@@ -608,6 +616,8 @@ def format_markdown_summary(summary: dict) -> str:
         f"  - pytest max : {summary['runner_pytest_max_s']:.1f} s (cumulé : {summary['runner_pytest_sum_s']:.1f} s) · job runner max : {summary['runner_job_max_s']:.1f} s",
         f"  - attente avant `report` : {summary['wait_before_report_s']} s · consolidation : {summary['consolidation_s']:.1f} s",
     ]
+    if summary.get('selection_origin') == 'automatic_s4':
+        lines.insert(3, f"- S4 automatique : {summary.get('selection_status')} — {summary.get('selection_reason')}. Qualification globale non établie.")
     if summary.get('ci_identity'):
         ident = summary['ci_identity']
         lines.insert(4, f"- **Trace CI** : run {ident['run_id']} · tentative {ident['attempt']} · révision `{ident['revision']}` · identité {'vérifiée' if summary.get('ci_identity_verified') else 'non vérifiée'}")

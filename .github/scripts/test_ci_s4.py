@@ -4,6 +4,7 @@ from __future__ import annotations
 import io
 import json
 import sys
+import subprocess
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
@@ -96,6 +97,71 @@ class _FakeResp(io.BytesIO):
 
 
 class PlanTests(unittest.TestCase):
+    def test_auto_diff_checks_exact_git_head_and_ancestor(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            def git(*args):
+                return subprocess.check_output(['git', '-C', str(root), '-c', 'user.name=T',
+                         '-c', 'user.email=t@example.invalid', *args], stderr=subprocess.STDOUT).decode().strip()
+            git('init')
+            (root / 'src.py').write_text('v = 1', encoding='utf-8')
+            git('add', '--', 'src.py')
+            git('commit','-m','base')
+            base = git('rev-parse','HEAD')
+            (root / 'src.py').write_text('v = 2', encoding='utf-8')
+            git('add','--','src.py')
+            git('commit','-m','next')
+            head = git('rev-parse','HEAD')
+            self.assertEqual(plan_ci_groups.changed_paths(root, base, head), ['src.py'])
+            self.assertIsNone(plan_ci_groups.changed_paths(root, base, '0' * 40))
+            self.assertIsNone(plan_ci_groups.changed_paths(root, 'a' * 40, head))
+
+    def test_automatic_split_cannot_receive_every_file_even_if_called_directly(self):
+        all_files = plan_ci_groups.discover_test_files(REPO_ROOT)
+        with self.assertRaises(ValueError):
+            plan_ci_groups.build_plan(REPO_ROOT, test_files_raw=' '.join(all_files), split_targeted=True)
+
+    def test_automatic_selection_uses_one_S4_decision_and_only_impacted_files(self):
+        seen = []
+        selected = ['tests/test_framing.py', 'tests/test_mxc.py', 'tests/test_gui_v0_3.py']
+        result = plan_ci_groups.select_automatic(REPO_ROOT, ['src/core/x.py'],
+                    selector=lambda root, changed: seen.append(changed) or {'portee': 'elargie', 'tests': selected, 'raison': 'S4'})
+        self.assertEqual(seen, [['src/core/x.py']])
+        self.assertEqual(result['files'], sorted(selected))
+        plan = plan_ci_groups.build_plan(REPO_ROOT, test_files_raw=' '.join(selected), split_targeted=True)
+        self.assertEqual(plan['mode'], 'targeted')
+        self.assertEqual({g['name'] for g in plan['groups']}, {'gui','isolated','shard-1'})
+        self.assertEqual(sorted(f for g in plan['groups'] for f in g['files']), sorted(selected))
+        self.assertEqual(sum(g['collect_reference'] for g in plan['groups']), 1)
+
+    def test_auto_unknown_or_full_never_falls_through_to_full(self):
+        full = plan_ci_groups.discover_test_files(REPO_ROOT)
+        with_unknown = plan_ci_groups.select_automatic(REPO_ROOT, None, selector=lambda *_: self.fail('unexpected'))
+        self.assertEqual(with_unknown['files'], [])
+        critical = plan_ci_groups.select_automatic(REPO_ROOT, ['src/coordinator/x.py','tests/test_groupes.py'],
+                    selector=lambda *_: {'portee': 'entiere','tests': full,'raison': 'risque'})
+        self.assertEqual(critical['files'], ['tests/test_groupes.py'])
+        self.assertEqual(critical['status'], 'jalon_requis')
+        excessive = plan_ci_groups.select_automatic(REPO_ROOT, ['src/coordinator/x.py'],
+                    selector=lambda *_: {'portee': 'liees','tests': full,'raison': 'tous'})
+        self.assertEqual(excessive['files'], [])
+        with self.assertRaises(ValueError):
+            plan_ci_groups.build_plan(REPO_ROOT, split_targeted=True)
+
+    def test_auto_missing_ancestor_produces_no_runner(self):
+        plan = plan_ci_groups.automatic_plan(REPO_ROOT, '0' * 40, '1' * 40)
+        self.assertEqual(plan['mode'], 'targeted')
+        self.assertEqual(plan['groups'], [])
+        self.assertEqual(plan['total_runners_planned'], 0)
+        self.assertFalse(plan['global_qualification'])
+
+    def test_automatic_entire_scope_never_runs_everything(self):
+        full = plan_ci_groups.discover_test_files(REPO_ROOT)
+        result = plan_ci_groups.select_automatic(REPO_ROOT, ['src/coordinator/orchestrator.py'],
+                    selector=lambda root, changed: {'portee': 'entiere', 'tests': full, 'raison': 'critique'})
+        self.assertEqual(result['files'], [])
+        self.assertEqual(result['status'], 'jalon_requis')
+
     def test_non_manual_full_scope_is_rejected(self):
         for event in ('push', 'pull_request', 'schedule', 'repository_dispatch', ''):
             for files in ('', ' ', chr(10)):
@@ -196,6 +262,22 @@ class PlanTests(unittest.TestCase):
 
 
 class NodeidHelperTests(unittest.TestCase):
+    def test_environment_stamp_does_not_assert_reuse_and_detects_changes(self):
+        before_facts = {'python': '3.12.10', 'packages': [['pytest','9.2.0']]}
+        after_facts = {'python': '3.12.11', 'packages': [['pytest','9.2.0']]}
+        before = {'facts': before_facts, 'fingerprint': pytest_nodeid_helper.environment_fingerprint(before_facts)}
+        after = {'facts': after_facts, 'fingerprint': pytest_nodeid_helper.environment_fingerprint(after_facts)}
+        same = pytest_nodeid_helper.execution_environment(before, before)
+        moved = pytest_nodeid_helper.execution_environment(before, after)
+        self.assertTrue(pytest_nodeid_helper.valid_environment_record(same))
+        self.assertTrue(same['stable_observation'])
+        self.assertFalse(same['reuse_attested'])
+        self.assertTrue(pytest_nodeid_helper.valid_environment_record(moved))
+        self.assertFalse(moved['stable_observation'])
+        self.assertFalse(pytest_nodeid_helper.valid_environment_record(dict(moved, reuse_attested=True)))
+        self.assertFalse(pytest_nodeid_helper.valid_environment_record(dict(moved, stable_observation=True)))
+        self.assertFalse(pytest_nodeid_helper.valid_environment_record(dict(moved, after=dict(after, fingerprint='x'))))
+
     def test_collect_recorder_detects_duplicates_and_errors(self):
         rec = pytest_nodeid_helper.CollectRecorder()
         rec.record_collected([r'tests\test_a.py::test_1[p.1]', './tests/test_a.py::test_1[p.1]', 'test_b.py::test_2'])
@@ -870,6 +952,14 @@ class WorkflowInvariantsTests(unittest.TestCase):
         self.assertIn('actions/cache/restore@v4', text)
         self.assertIn("github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/developpement' && needs.plan.outputs.mode == 'full'", text)
         self.assertEqual(text.count('github.event.repository.private == false'), 3)
+        self.assertIn("needs.plan.outputs.run_tests == 'true'", text)
+        self.assertIn("steps.plan.outputs.run_tests == 'false'", text)
+        self.assertIn('REFERENCE_FILES', text)
+        caller = (WORKFLOW_PATH.parent / 'validation-ciblee.yml').read_text(encoding='utf-8')
+        self.assertIn('uses: ./.github/workflows/validation.yml', caller)
+        self.assertIn('automatic_scope: true', caller)
+        self.assertIn('  push:', caller)
+        self.assertIn('  pull_request:', caller)
         self.assertEqual(text.count('persist-credentials: false'), 3)
         # Ensure PowerShell regex has no embedded newline and is anchored with $
         self.assertNotIn("test_[A-Za-z0-9_]+\\.py\n", text)

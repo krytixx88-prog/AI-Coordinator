@@ -5,6 +5,10 @@ Runs only from GitHub Actions without modifying any business code or existing te
 from __future__ import annotations
 
 import argparse
+import hashlib
+import platform
+import shutil
+from importlib import metadata
 import json
 import os
 import re
@@ -15,6 +19,47 @@ from pathlib import Path
 
 JUNIT_NODEID_PROPERTY = 'ai_coordinator_nodeid'
 JUNIT_CI_IDENTITY_PROPERTY = 'ai_coordinator_ci_identity'
+
+
+def environment_fingerprint(facts: dict) -> str:
+    return hashlib.sha256(json.dumps(facts, sort_keys=True, separators=(',', ':'), ensure_ascii=True).encode()).hexdigest()
+
+
+def observed_environment(pytest_args: list[str]) -> dict:
+    """Record comparison inputs only. Unlocked binaries are not attested by versions alone."""
+    def version(tool):
+        if not (exe := shutil.which(tool)):
+            return None
+        try:
+            return subprocess.check_output([exe, '--version'], text=True, timeout=5).strip()[:200]
+        except (OSError, UnicodeError, subprocess.SubprocessError):
+            return None
+    try:
+        packages = sorted((str(d.metadata.get('Name') or ''), str(d.version)) for d in metadata.distributions())
+    except (OSError, ValueError, TypeError):
+        packages = None
+    facts = {'runner_os': os.environ.get('RUNNER_OS'), 'runner_arch': os.environ.get('RUNNER_ARCH'),
+             'image_os': os.environ.get('ImageOS'), 'image_version': os.environ.get('ImageVersion'),
+             'platform': platform.platform(), 'machine': platform.machine(),
+             'python': sys.version, 'git': version('git'), 'node': version('node'),
+             'packages': packages, 'pytest_args': [a for a in pytest_args if not a.startswith('--junitxml=')]}
+    return {'facts': facts, 'fingerprint': environment_fingerprint(facts)}
+
+
+def execution_environment(before: dict, after: dict) -> dict:
+    # Preserve both observations when they differ; versions alone do not prove identical installed binaries.
+    return {'before': before, 'after': after, 'stable_observation': before == after, 'reuse_attested': False}
+
+
+def valid_environment_record(record) -> bool:
+    if (not isinstance(record, dict) or set(record) != {'before','after','stable_observation','reuse_attested'}
+            or record['reuse_attested'] is not False or type(record['stable_observation']) is not bool):
+        return False
+    for value in (record['before'], record['after']):
+        if (not isinstance(value, dict) or set(value) != {'facts','fingerprint'} or not isinstance(value['facts'], dict)
+                or value['fingerprint'] != environment_fingerprint(value['facts'])):
+            return False
+    return record['stable_observation'] == (record['before'] == record['after'])
 
 
 def valid_ci_identity(value):
@@ -267,12 +312,14 @@ def _run_tests(args: argparse.Namespace) -> int:
         f'--junitxml={args.junitxml}',
         *args.files,
     ]
+    before_env = observed_environment(pytest_args) if identity is not None else None
     t0 = time.monotonic()
     exit_code = int(pytest.main(pytest_args, plugins=[_Plugin()]))
     pytest_s = time.monotonic() - t0
     payload = recorder.build_payload(group=args.group, exit_code=exit_code, pytest_s=pytest_s)
     if identity is not None:
         payload['ci_identity'] = identity
+        payload['execution_environment'] = execution_environment(before_env, observed_environment(pytest_args))
     out_path = Path(args.executed_json)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding='utf-8')

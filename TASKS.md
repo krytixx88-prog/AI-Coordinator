@@ -27,6 +27,8 @@
 
 ## Derniers résultats acquis — pas le verdict de la fusion
 
+- S4 CI : workflow cible auto distinct, reutilise choix S4 et refuse scope entier/vide/non etabli ; suite globale sous decision manuelle uniquement. 74 contrats CI, 90 tests du relais + 2 gardes verts. Mesure vraie selection 46/139 fichiers en 3,976 s ; portee globale non qualifiee, pas de nouveau run durant le lot. Voir VALIDATION_V1.
+
 - Premiere mission reelle FICSIT integree sur copie `fcb1ec76` : auteur DeepSeek Free, Codex controle independant niveau 2 puis ticket automatique niveau 3, 3/3 et aucune reserve moteur, 42 tests cibles, 1 717 collectes, 0 EUR rapporte. Copie `0406046c`, Structure 15 chantiers conserves et integration reconnue apres reouverture. Cadrage reel reutilise ; G5 reste 0/2. Faux blocage visuel de collecte identifie, correction en cours. Voir VALIDATION_V1.
 
 - Run Windows #231, `141422c` : 43 echecs et 1 erreur ; causes communes reproduites et corrigees, 107 controles cibles verts en 22,29 s (pas de suite globale relancee). Reuse des preuves non affectees ; suite globale desormais uniquement sur decision explicite de Guillaume. Voir VALIDATION_V1.
