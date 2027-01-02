@@ -34,7 +34,7 @@ from uuid import uuid4
 from agents import (ADVANCED, COMMAND_SEEN, ECONOMY, NO_TERMINAL, LEVELS, READ, SPEND_SPARINGLY, STANDARD, WRITE, AgentError, _free_agent, check_schema,
                     appel_autorise)
 from coordinator import Store
-from check_scope import (context_flags, partition_complement, git_init_setup_failures,
+from check_scope import (context_flags, partition_complement, git_init_setup_failures, stepwise_complement_compatible,
                          git_init_probe_confirms, GIT_INIT_PROBE)
 from framing import conversation
 from method import plural
@@ -1858,7 +1858,7 @@ def _nearby_limit(total):
     return min(25, total // 4) if total >= 10 else None
 
 
-def _uncovered(commands, tests):
+def _uncovered(commands, tests, *, stepwise_context=True):
     """The test files that these commands never run whole. A command that is not pytest, or that runs it on
     everything, covers them all: nothing is guessed about it."""
     left = set(tests)
@@ -1870,7 +1870,10 @@ def _uncovered(commands, tests):
         # Options that take a value: what follows them is not a path.
         paths = [w for before, w in zip(['', *words], words) if not w.startswith('-')
                  and before not in ('-k', '-m', '-p', '-c', '-n', '-o', '-W', '--deselect', '--ignore')]
-        if any(w.split('=')[0] in ('-k', '-m', '--lf', '--last-failed', '--collect-only') for w in words):
+        switches = {w.split('=')[0] for w in words}
+        # Only a plain stepwise resume may newly add a relevant file.
+        stepwise = stepwise_context and stepwise_complement_compatible(argv)
+        if stepwise or switches.intersection(('-k', '-m', '--lf', '--last-failed', '--collect-only')):
             continue        # only a part of what it names; an exclusion written by the user stays theirs
         if not paths:
             return []
@@ -4766,9 +4769,15 @@ class Orchestrator:
         """What a personal command leaves out of this very change: it is kept as it is, and never hides these tests."""
         if _automatic(run) or not any(map(pytest_head, commands)) or not _uncovered(commands, ['\0']):
             return []
-        tests = [f for f in self._git(folder, 'ls-files').splitlines() if PurePosixPath(f).name.startswith('test_') and f.endswith('.py')]
+        tracked = self._git(folder, 'ls-files').splitlines()
+        tests = [f for f in tracked if PurePosixPath(f).name.startswith('test_') and f.endswith('.py')]
         changed, near = self._nearby(run, folder, tests)
-        left = [t for t in _uncovered(commands, near or changed) if _test_path(folder, t)]
+        # A newly widened command can select a different implicit pytest config.
+        configs = {'pytest.ini', '.pytest.ini', 'pytest.toml', '.pytest.toml', 'pyproject.toml', 'tox.ini', 'setup.cfg'}
+        nested_config = any(f.startswith(chr(34)) or (PurePosixPath(f).parent != PurePosixPath('.') and
+                            PurePosixPath(f).name.casefold() in configs) for f in tracked)
+        left = [t for t in _uncovered(commands, near or changed, stepwise_context=not nested_config)
+                if _test_path(folder, t)]
         original = next(argv for argv in commands if pytest_head(argv))
         plan = partition_complement(pytest_head(original), original, left)
         return [list(plan.command)] if plan.command else []

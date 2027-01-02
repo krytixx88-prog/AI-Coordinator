@@ -56,7 +56,8 @@ def test_windows_paths_are_normalized_without_mutating_sources():
     assert source == {'tests/test_a.py': 'explicit evidence'}
 
 
-def test_personal_complement_preserves_real_command_and_named_proofs(tmp_path, monkeypatch):
+@pytest.mark.parametrize('stepwise', [False, True])
+def test_personal_complement_preserves_real_command_and_named_proofs(tmp_path, monkeypatch, stepwise):
     import orchestrator
     from test_decision import selection_engine, supplied, verify
     root = tmp_path
@@ -64,17 +65,18 @@ def test_personal_complement_preserves_real_command_and_named_proofs(tmp_path, m
         (root / name).write_text('import module\n', encoding='utf-8')
     (root / 'module.py').write_text('PASS = 1\n', encoding='utf-8')
     engine, run = selection_engine(root)
-    original = [*HEAD, '-q', '--import-mode=importlib', '-p', 'no:cacheprovider', 'test_direct.py']
+    original = [*HEAD, '-q', '--import-mode=importlib', '-p', 'no:cacheprovider',
+                *(['--sw'] if stepwise else []), 'test_direct.py']
     run.update(commands=[original], tools={'commandes_personnelles': True}, head_sha='apres')
     tracked = 'module.py\ntest_direct.py\ntest_other.py'
     engine._git = lambda _where, *args: 'module.py' if args[0] == 'diff' else tracked
     seen = supplied(monkeypatch, {'status': 'passed'}, {'status': 'passed'})
     results = verify(engine, run, root)
     complement = [*HEAD, '-q', '--import-mode=importlib', '-p', 'no:cacheprovider',
-                  '--rootdir=.', 'test_other.py']
+                  '--rootdir=.', *(['test_direct.py'] if stepwise else []), 'test_other.py']
     assert [argv for _, argv in seen] == [original, complement]
     assert run['commands'] == [original] and len(results) == 2
-    assert orchestrator._named_test_files(complement) == ['test_other.py']
+    assert orchestrator._named_test_files(complement) == [*(['test_direct.py'] if stepwise else []), 'test_other.py']
 
 
 def test_origin_and_retest_retain_the_complement_context(tmp_path, monkeypatch):
@@ -184,3 +186,118 @@ def test_real_assertion_survives_independent_probe_and_unverified_result_is_lock
         assert engine._recheck_candidates(run)==[]
     else:
         assert not result.get('non_verifies')
+
+
+STEPWISE_SELECTIONS = [('--sw',), ('--stepwise',), ('--sw-skip',), ('--stepwise-skip',),
+                       ('--sw-reset', '--sw-skip'), ('--stepwise-reset', '--stepwise-skip')]
+
+
+@pytest.mark.parametrize('options', STEPWISE_SELECTIONS)
+def test_stepwise_does_not_cover_a_whole_file(options):
+    import orchestrator
+
+    original = [*HEAD, '-q', *options, 'test_direct.py']
+    uncovered = orchestrator._uncovered([original], ['test_direct.py', 'test_other.py'])
+    assert uncovered == ['test_direct.py', 'test_other.py']
+    complement = partition_complement(HEAD, original, uncovered)
+    assert complement.command == (*HEAD, '-q', '--rootdir=.', 'test_direct.py', 'test_other.py')
+    assert original == [*HEAD, '-q', *options, 'test_direct.py']
+
+
+def _reconcile_test_file(argv, output):
+    import telemetrie
+
+    run = {'id': 'mission', 'head_sha': 'a', 'tests': {'commit': 'a', 'results': []},
+           'review': {'commit': 'a', 'verdict': 'approved',
+                      'criteria': [{'criterion': 'Les tests test_direct.py passent', 'status': 'unverified'}]}}
+    gap = telemetrie.gaps(run, [])
+    result = {'command': ' '.join(argv), 'argv': argv, 'status': 'passed', 'output': output}
+    evidence = {'mission': 'autre', 'type': 'tests', 'version': 'b', 'resultats': [result]}
+    return telemetrie.reconcile(gap, [evidence], lambda _: 'valable')
+
+
+@pytest.mark.parametrize('options', STEPWISE_SELECTIONS)
+def test_stepwise_cannot_settle_a_whole_file_criterion(options):
+    import telemetrie
+
+    argv = [*HEAD, '-q', *options, 'test_direct.py']
+
+    result = _reconcile_test_file(argv, '2 passed, 1 deselected in 0.01s')
+    assert not result['resolue'] and not result['leves']
+    remaining, = result['restants']
+    assert remaining['raison'].endswith(': test_direct.py.')
+    assert telemetrie._whole_files({'argv': argv}) == set()
+
+
+@pytest.mark.parametrize('options', [(), ('--sw-reset',), ('--stepwise-reset',), ('-x', '-rfE')])
+def test_full_run_including_reset_alone_still_covers_file(options):
+    import orchestrator
+    import telemetrie
+
+    argv = [*HEAD, '-q', *options, 'test_direct.py']
+    assert orchestrator._uncovered([argv], ['test_direct.py', 'test_other.py']) == ['test_other.py']
+    assert telemetrie._whole_files({'argv': argv}) == {'test_direct.py'}
+    assert _reconcile_test_file(argv, '3 passed in 0.01s')['resolue']
+
+
+@pytest.mark.parametrize('exclusion', [('--deselect', 'test_direct.py::test_a'),
+                                       ('--ignore=test_direct.py',), ('--ignore-glob=test_direct*',),
+                                       ('-ksmoke',), ('-mfast',), ('-qk', 'smoke'), ('--co',), ('--collectonly',),
+                                       ('-c', 'other.ini'), ('@opts.txt',), ('-o', 'addopts=-ksmoke'),
+                                       ('--override-ini=addopts=-ksmoke',), ('-p', 'arbitrary_plugin'),
+                                       ('--confcutdir=tests',), ('--pyargs',), ('--',)])
+def test_stepwise_does_not_newly_authorize_explicitly_excluded_tests(exclusion):
+    import orchestrator
+    import telemetrie
+
+    argv = [*HEAD, '-q', '--sw', *exclusion, 'test_direct.py']
+    assert orchestrator._uncovered([argv], ['test_direct.py', 'test_other.py']) == ['test_other.py']
+    assert telemetrie._whole_files({'argv': argv}) == set()
+
+
+@pytest.mark.parametrize('context', [(), ('-x', '-rfE'),
+                                     ('--import-mode=importlib', '-p', 'no:cacheprovider', '--rootdir=.'),
+                                     ('--import-mode', 'append', '-pno:cacheprovider')])
+def test_plain_stepwise_scope_can_complement_only_relevant_files(context):
+    import orchestrator
+
+    argv = [*HEAD, '-q', '--sw', *context]
+    assert orchestrator._uncovered([argv], ['test_direct.py', 'test_other.py']) == ['test_direct.py', 'test_other.py']
+    assert orchestrator._uncovered([[*argv, 'test_direct.py']], ['test_direct.py']) == ['test_direct.py']
+
+
+def test_stepwise_retains_only_an_explicitly_executed_individual_test():
+    import orchestrator
+    import telemetrie
+
+    node = 'test_direct.py::test_case'
+    argv = [*HEAD, '-q', '--sw', node]
+    result = {'command': ' '.join(argv), 'argv': argv, 'status': 'passed', 'output': '1 passed in 0.02s'}
+    assert orchestrator.check_facts(result)['passes'] == [node]
+    assert telemetrie._whole_files(result) == set()
+    argv = [*HEAD, '-q', '--sw', 'test_direct.py']
+    result.update(command=' '.join(argv), argv=argv, output='2 passed, 1 deselected in 0.01s')
+    assert 'passes' not in orchestrator.check_facts(result)
+    assert telemetrie._whole_files(result) == set()
+
+
+@pytest.mark.parametrize('cfg', ['nested/pytest.ini', '"d\\303\\251p/pytest.ini"'])
+def test_stepwise_does_not_change_complement_with_nested_pytest_configuration(tmp_path, monkeypatch, cfg):
+    import orchestrator
+    from test_decision import selection_engine, supplied, verify
+
+    root = tmp_path
+    for name in ('test_direct.py', 'test_other.py'):
+        (root / name).write_text('import module\n', encoding='utf-8')
+    (root / 'module.py').write_text('PASS = 1\n', encoding='utf-8')
+    (root / 'nested').mkdir()
+    (root / 'nested' / 'pytest.ini').write_text('[pytest]\naddopts = -k smoke\n', encoding='utf-8')
+    engine, run = selection_engine(root)
+    original = [*HEAD, '-q', '--sw', 'test_direct.py']
+    run.update(commands=[original], tools={'commandes_personnelles': True}, head_sha='apres')
+    tracked = 'module.py\ntest_direct.py\ntest_other.py\n' + cfg
+    engine._git = lambda _where, *args: 'module.py' if args[0] == 'diff' else tracked
+    seen = supplied(monkeypatch, {'status': 'passed'}, {'status': 'passed'})
+    verify(engine, run, root)
+    assert [argv for _, argv in seen] == [original, [*HEAD, '-q', '--rootdir=.', 'test_other.py']]
+    assert run['commands'] == [original]

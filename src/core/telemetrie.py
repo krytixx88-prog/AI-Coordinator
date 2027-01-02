@@ -1184,7 +1184,9 @@ def _whole_files(result):
 def _selects(word):
     """A pytest word that runs only a part of what is named: « -k x », « -k=x », and the short forms with their value
     attached or grouped with other flags (« -ksmoke », « -mfast », « -qk »)."""
-    if word.split('=')[0] in SELECTIONS:
+    from check_scope import PYTEST_STEPWISE_SELECTIONS
+
+    if word.split('=')[0] in (*SELECTIONS, *PYTEST_STEPWISE_SELECTIONS):
         return True
     if word.startswith('-') and not word.startswith('--'):
         for letter in word[1:]:

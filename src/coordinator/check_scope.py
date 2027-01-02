@@ -14,6 +14,10 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 
+# Resuming stepwise may deselect tests before the cached failure; reset alone does not.
+PYTEST_STEPWISE_SELECTIONS = ('--sw', '--stepwise', '--sw-skip', '--stepwise-skip')
+
+
 @dataclass(frozen=True)
 class Complement:
     command: tuple[str, ...]
@@ -238,6 +242,36 @@ def _replay_command(argv):
         raise ValueError('unbounded or ambiguous test scope')
     return tuple(files)
 
+
+def stepwise_complement_compatible(argv):
+    """Only a plain stepwise command may newly widen the existing complement.
+
+    Reuse the strict command parser without changing the user command or the
+    red/green replay policy. Unknown selectors/config/plugin/argfiles keep the
+    prior complement behavior; a reset alone is not a partial run.
+    """
+    if not isinstance(argv, (list, tuple)) or not argv or not all(isinstance(w, str) for w in argv):
+        return False
+    if not any(w in PYTEST_STEPWISE_SELECTIONS for w in argv[1:]):
+        return False
+    removable = (*PYTEST_STEPWISE_SELECTIONS, '--sw-reset', '--stepwise-reset', '-x', '--exitfirst', '-rfE')
+    plain = [argv[0]]
+    for previous, word in zip(argv, argv[1:]):
+        if word in removable:
+            if previous in ('--import-mode', '-p'):
+                return False  # not a flag when used as another option value
+            continue
+        plain.append(word)
+    try:
+        _replay_command(plain)
+    except ValueError:
+        # A regular pathless pytest command may be valid. This inert name is
+        # only a parser witness, never a path collected or executed.
+        try:
+            _replay_command([*plain, 'test___scope__.py'])
+        except ValueError:
+            return False
+    return True
 
 def _replay_counts(output):
     if not isinstance(output, str):

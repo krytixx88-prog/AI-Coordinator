@@ -27,6 +27,8 @@
 
 ## Derniers résultats acquis — pas le verdict de la fusion
 
+- Le 2 janvier, complément natif nominatif cache `a442f389` : mêmes 39 identifiants, 38 verts +1 KeyError en phase de test sur origine avec overlay exact, 39 verts candidat, 54,266 s copies comprises. Preuve complémentaire séparée ; reste non livré faute de contrôle avancé et preuves sous enceinte. Correction supervisée du faux fichier entier pytest stepwise, reprise réellement 2/3 tests, correction G3/S4 bornée (59 contrôles ciblés après revue). Voir VALIDATION_V1 ; nouveau jalon global justifié après changements produit.
+
 - `54ca846` modèle/niveau réel du cadrage et participants, historique non inventé (89+21+10 tests). `3191a15` coût cumulé inconnu bloque nouvel engagement automatique (64 tests). `a6f49f0` opération non-Git strictement limitée aux anciens caches Python authentifiés, quarantaine/restauration, aucune suppression définitive, 26 tests natifs et scénario Qt fictif. Voir VALIDATION_V1 ; aucune qualification opérationnelle globale ni optimisation réelle du PC déclarée.
 
 

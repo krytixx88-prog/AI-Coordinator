@@ -1899,3 +1899,80 @@ Preuves locales `.local/preuve-portable-ca0b7c8/` :
 `bilan.txt` `d2c012415124c83c60b96998962926af5fd25412ddca5df19a059c3ecd98414f`.
 **Transport réel Ollama/MXC depuis le portable non éprouvé.**
 Ce résultat ne vaut pas installation ni qualification G5.
+
+## Complément natif nominatif des 39 tests de la mission cache — 2 janvier 2027, 04 h 36
+
+Mission suspendue `a442f389-1359-4990-a8e8-bc0396a33943` : le registre
+contenait 39 identifiants directs non vérifiés (33 framing_sources,
+6 exigences), dont le test de concurrence, et 74 complémentaires
+distincts. L'agrégat natif historique 100/100 ne conservait pas une preuve
+nominative avant/après des 39. Le banc développeur séparé existant
+`qualification/suite.py --mode sans --jobs 1 --tests <39 identifiants>`
+a donc exécuté exactement ces 39, sans rejouer les 61 déjà verts ni
+les 74 complémentaires. Aucun contrôle de mission n'a été exécuté hors
+enceinte en substitution de son verdict.
+
+Origine `80f887c3e4ba00c447d960f1c934f7bfb831a4d9`, seul overlay
+`tests/test_framing_sources.py` exact candidat : 38 réussites, 1 échec
+`test_concurrent_eviction_keeps_each_answer_complete_and_cache_bounded`
+en phase call, KeyError `src/audit/framing_sources.py:76` (29,015 s).
+Candidat `a44358273d8b2979b027d2f1864c3749e7234851` : 39/39 (22,625 s).
+Les 39 états setup/call/teardown comparables, mêmes identifiants, seul
+cet échec devient succès. Temps total copies comprises 54,266 s. SHA liste
+`3e6f1932f0ee46027666f5a1a5e3c5be00314edce968080004db4241a6e4b568` ;
+blob overlay `c273acb04de182cf5755430aa90c3ba2037f6b44`, SHA bytes Git
+`4615cf289e088f0c7770e11b51fdd1e296f35e1e76424aa0a7d945fd90cf5f9d`,
+SHA checkout commun `c7215b07d0157161f62ab39f98231b6752a071c2d0e4039ff59c0ff5303358c1`
+(23802 octets CRLF). Deux copies jetables sans remote supprimées, aucun
+profil/registre mission modifié. Preuves nominatives et journaux locaux
+`.local/preuve-cache-39-a442f389/` (17 fichiers, 132394 octets),
+`preuve.json` SHA256 `5a49f2b3794e366b315787b606ed3df30673ebb97331e7682201b4c9bf22d6e0`.
+La seule alerte du scanner local était le SHA1 Git d'un blob fictif dans le
+traceback, vérifié cryptographiquement, pas une clé.
+
+**Le candidat n'est pas livré** : le contrôle avancé indépendant et les
+preuves en enceinte restent non établis. La suite native ne remplace ni
+les résultats de la mission ni les 74 vérifications complémentaires.
+
+## Sélection pytest stepwise : preuve partielle et complément borné — 2 janvier 2027
+
+Défaut reproduit sur `f047f5d` avec pytest 9.2.0 réel dans un dossier
+fictif à trois tests : `--sw` s'arrête sur le deuxième (code 2,
+1 échec, 1 réussite), puis, après résolution de ce défaut fictif,
+reprend avec code 0, 2 réussites et **1 désélection** ; commande entière
+3 réussites. Or `_whole_files` déclarait à tort un fichier complet
+et `_uncovered` ne demandait pas son complément. Même défaut sur
+`--stepwise`, `--sw-skip`, `--stepwise-skip` et reset+skip.
+
+12 contrôles rouges puis verts ; 4 témoins positifs préservés (fichier
+entier, reset seul, options usuelles). Les alias sont partagés dans
+`check_scope.py`. Le rapprochement ne lève plus un critère fichier entier
+sur cette reprise, mais conserve les preuves des tests individuels
+réellement nommés/exécutés. Le complément ne change que pour une commande
+stepwise simple reconnue par le parseur strict existant, sans copier ni
+exécuter la sentinelle utilisée pour valider un argv sans chemin. La commande
+originale, les contextes import/cache et les protections restent inchangés.
+Le contrôle indépendant a reproduit 13 autres cas (sélections attachées,
+configuration explicite, plugin, fichier d'arguments, terminaison `--`...),
+puis vérifié que ces cas gardent leur ancien comportement : aucun test
+explicitement exclu nouvellement relancé. Un autre contre-exemple de
+configuration implicite imbriquée suivie est couvert : tout nouvel
+élargissement stepwise y est désactivé, ainsi que si Git cote un chemin
+et son identité est indéterminée. Les répertoires, chemins ambigus,
+plus de trois fichiers ou configuration non reconnue préservent le
+comportement historique ; pas d'affirmation de couverture générale des
+options cachées ou de fichiers de configuration non suivis.
+
+319 contrôles voisins (check_scope, telemetrie, decision) au premier patch,
+59/59 contrôles du fichier ciblé dans le lot final. Preuve native partielle
+corrigée sur dossier jetable `.local/preuve-stepwise-20270102.json`,
+SHA256 `092ddedd17c7720d2733dce87f07eaefdafd88f9da7578db499433a4fb6a7da2`
+(code après bornage argv, avant ajout du veto config imbriquée). Aucun
+changement de `_replay_command`, de règle de preuve individuelle ou de
+`src/security/` ; aucune comparaison de fichiers masquée.
+
+Correction supervisée, pas mission autonome : les sources du moteur
+et de la télémétrie dépassent le budget de sources entières de D66,
+aucun cadrage incomplet n'a été forcé. Ce lot corrige un défaut concret
+Q-G, ne qualifie pas G3 réel ni G5. Suite globale exacte à renouveler
+au jalon final, le produit ayant changé depuis `ca0b7c8`.
