@@ -27,6 +27,8 @@
 
 ## Derniers résultats acquis — pas le verdict de la fusion
 
+- 2 janvier, controle croise reel S4 : Claude `9de61da`, oracle sur Python installe/venv reellement presents, Codex relit puis deux reserves reproduites et corrigees ; 41 controles verts et dernier avis favorable. Collecte FICSIT exacte avant/apres dans MXC : 2 erreurs a zero, 1 717 collectes. Mission non integree faute de controleur avance distinct. Voir VALIDATION_V1. Trois appels Codex, 0 EUR rapporte ; pas de nouvelle qualification globale.
+
 - Revue utilisateur du 2 janvier : `e18bee2` : 15/15 chantiers et 4/4 premières priorités retrouvés depuis les sources réelles de FICSIT, après réouverture ; cinq axes AI Coordinator documentés, quatre étapes confirmées inchangées. Projet à 960×640 : demande et priorité visibles ; outils locaux distincts, opérations sans Git orientées diagnostic/tri ; quotas inconnus et révisions des preuves explicités. Cadrage en panne et réserve de contrôle distingués. Voir VALIDATION_V1.
 - Recette FICSIT réelle `ae50effd` sur copie : deux erreurs de collecte au départ, quatre appels gratuits locaux sans plan exploitable, faux arbitrage détecté puis corrigé ; Codex a cadré, relais locaux et deux corrections contrôlées, correction avancée finale `5be9fd4f` : renommage Git 100 %, blob identique, 1 717 tests collectés sans erreur lors du contrôle externe. Application : livrée sur sa branche de recette, non intégrée (contrôle final par un coauteur, 2/3 critères établis et un non vérifié dans son rapport). Coût rapporté 0 €, 5 appels de cadrage et 11 de mission. Contrôle avancé indépendant encore nécessaire ; G5 reste 0/2.
 

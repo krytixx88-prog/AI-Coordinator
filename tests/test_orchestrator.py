@@ -1604,17 +1604,35 @@ def test_build_transmits_planned_checks_without_changing_them(world):
     assert chain.runs.run(run_id)['commands'] == original
 
 
-@pytest.mark.parametrize('installed, program', [('venv', 'Scripts/python.exe'), ('direct', 'python.exe')])
-def test_installed_packages_are_part_of_the_fingerprint_with_or_without_a_venv(tmp_path, installed, program):
+@pytest.mark.parametrize('installed, program, marker', [
+    ('venv', 'Scripts/python.exe', False), ('direct', 'python.exe', False),
+    ('alternate', 'bin/python.exe', False), ('custom', 'tools/python.exe', True),
+])
+def test_installed_packages_are_part_of_the_fingerprint_with_or_without_a_venv(tmp_path, installed, program, marker):
     """A directly installed Python keeps Lib beside python.exe: no fingerprint there means no replay, silently."""
     import orchestrator
     tool = tmp_path / installed / program
     packages = tmp_path / installed / 'Lib' / 'site-packages'
     tool.parent.mkdir(parents=True); packages.mkdir(parents=True); tool.write_bytes(b'')
+    if marker:
+        (tmp_path / installed / 'pyvenv.cfg').write_text('home = fixture', encoding='utf-8')
     before = orchestrator._setting([str(tool)])
     assert before[2] is not None
     os.utime(packages, ns=(1, 1_000_000_000))
     assert orchestrator._setting([str(tool)])[2] != before[2]
+
+
+@pytest.mark.parametrize('name', ['bin', 'Scripts'])
+def test_direct_python_in_conventional_subfolder_uses_its_own_packages(tmp_path, name):
+    import orchestrator
+    # The parent's packages are not the ones alongside the directly installed Python.
+    tool = tmp_path / name / 'python.exe'
+    shared = tmp_path / 'Lib' / 'site-packages'
+    local = tool.parent / 'Lib' / 'site-packages'
+    shared.mkdir(parents=True); local.mkdir(parents=True); tool.write_bytes(b'')
+    os.utime(shared, ns=(1, 1_000_000_000))
+    os.utime(local, ns=(2, 2_000_000_000))
+    assert orchestrator._setting([str(tool)])[2] == local.stat().st_mtime_ns
 
 
 def test_new_test_is_replayed_on_base_before_review_in_separate_enclosures(world, monkeypatch):

@@ -1594,8 +1594,17 @@ def _setting(head_):
         except OSError:
             return None
     tool = Path(shutil.which(str(head_[0])) or str(head_[0]))
-    # Lib is one level above a venv's Scripts folder, but beside python.exe when Python is installed directly.
-    home = tool.parent.parent if tool.parent.name.lower() == 'scripts' else tool.parent
+    # Direct Python keeps Lib beside python.exe. A venv can use Scripts, bin or an explicit pyvenv.cfg.
+    home = tool.parent
+    if stamp(home / 'Lib' / 'site-packages') is None:
+        if home.name.lower() in ('scripts', 'bin'):
+            home = home.parent
+        else:
+            try:
+                if (home.parent / 'pyvenv.cfg').is_file():
+                    home = home.parent
+            except OSError:
+                pass        # uncertain layout: do not infer a custom virtual environment
     return [str(tool), stamp(tool), stamp(home / 'Lib' / 'site-packages'), stamp(sys.executable),
             stamp(shutil.which('git') or ''), str(sys.getwindowsversion()[:3]) if hasattr(sys, 'getwindowsversion') else '']
 
