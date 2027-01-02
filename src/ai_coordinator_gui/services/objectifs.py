@@ -138,9 +138,11 @@ class ObjectifsMixin:
         place = f"Mission {objectif['rang']} sur {objectif['total']} du même objectif."
         if objectif.get("deja"):
             place += " Jugé déjà réalisé au cadrage, donc non lancé : " + " ; ".join(objectif["deja"]) + "."
-        if (self.suite_en_attente(run) and run["state"] == "delivered"
-                and self.auto_control_state(run) in ("pending", "planned")):
-            return f"{place} Suite en attente du contrôle approfondi automatique."
+        if self.suite_en_attente(run) and run["state"] == "delivered":
+            if cout := self._arret_cout(run):
+                return f"{place} Suite en attente d'une décision : {cout}"
+            if self.auto_control_state(run) in ("pending", "planned"):
+                return f"{place} Suite en attente du contrôle approfondi automatique."
         if objectif.get("dit"):
             return f"{place} {objectif['dit']}"
         return f"{place} Ensuite, sans nouvelle confirmation : {objectif['reste'][0]}" if self.suite_en_attente(run) else place
@@ -168,7 +170,7 @@ class ObjectifsMixin:
                     or self.runs.runs(run["project_id"], ("queued", "running"))):
                 continue
             control_state = self.auto_control_state(run)
-            if control_state in ("pending", "planned") and run["state"] == "delivered" and not run["spent"]:
+            if control_state in ("pending", "planned") and run["state"] == "delivered" and not self._arret_cout(run):
                 continue  # Le contrôle autorisé est encore possible ; ne pas clore l'objectif pour l'instant.
             if why := self._arret_necessaire(run, control_state=control_state):
                 self._note_objectif(run["id"], f"Enchaînement arrêté : {why}", fin=True)
@@ -179,12 +181,25 @@ class ObjectifsMixin:
             return run["id"]
         return None
 
+    @staticmethod
+    def _arret_cout(run: dict) -> str:
+        """Aucun nouvel engagement automatique sur un coût constaté ou non vérifiable."""
+        if run.get("spent") and run.get("spent_unknown"):
+            amount = f"{run['spent']:.12g}".replace(".", ",")
+            return (f"la mission précédente a entraîné une dépense mesurée de {amount} € et une part de coût non vérifiable. "
+                    "Les suivantes demandent votre accord.")
+        if run.get("spent"):
+            return "la mission précédente a entraîné une dépense. Les suivantes demandent votre accord."
+        if run.get("spent_unknown"):
+            return "le coût de la mission précédente n'est pas entièrement vérifiable. Les suivantes demandent votre accord."
+        return ""
+
     def _arret_necessaire(self, run: dict, *, control_state=None) -> str:
         """Ce qui rend la main après une mission : jamais une suite bâtie sur un résultat que personne n'a accepté."""
         if run["state"] == "cancelled" and not self.engine.integrated(run["id"]):
             return "la mission précédente a été arrêtée."
-        if run["spent"]:
-            return "la mission précédente a entraîné une dépense. Les suivantes demandent votre accord."
+        if cout := self._arret_cout(run):
+            return cout
         if (control_state in ("blocked", "failed") and not self.advanced_review(run["id"], run=run)):
             return "le contrôle approfondi automatique n'a pas abouti. Une décision est nécessaire."
         accept, locked = self.engine.reserves(self.runs.run(run["id"]))
@@ -214,6 +229,9 @@ class ObjectifsMixin:
         """Le cadrage de la partie suivante : celui déjà payé s'il existe, sinon un seul nouveau."""
         from reflection import SANS_AVANCEE, voeu_cadrage
 
+        # Cost may become known (or unknown) between the timer scan and this worker.
+        if cout := self._arret_cout(self.runs.run(run["id"])):
+            raise Arret(cout)
         idea, project_id = self._demande_suite(objectif), run["project_id"]
         lus = lambda: next((f for f in reversed(self.store.framings(project_id)) if f["idea"] == idea), None)
         if (found := lus()) is not None:

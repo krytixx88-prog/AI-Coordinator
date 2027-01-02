@@ -1187,6 +1187,9 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
                 repris = self._objectif_repris(project_id, framing_id)
                 if suite is None or repris is None or repris[0]["id"] != suite["id"] or repris[1]["accord"] != accord:
                     raise ValueError(retire)
+                if cout := self._arret_cout(self.runs.run(suite["id"])):
+                    from .objectifs import Arret
+                    raise Arret(cout)
                 current = next(f for f in self.store.framings(project_id) if f["id"] == framing_id)
                 if current["decision"] is None:
                     self.store.decide_framing(framing_id, "approved", "Utilisateur",
@@ -1209,6 +1212,9 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
                         and prior_grant["state"] in ("completed", "skipped") and not prior_grant.get("retire")):
                     tools["controle_auto"] = {k: prior_grant[k] for k in ("origine", "projet", "scope", "agents")} | {
                         "id": uuid4().hex, "state": "pending"}
+            if accord and (cout := self._arret_cout(self.runs.run(suite["id"]))):
+                from .objectifs import Arret
+                raise Arret(cout)
             run_id = self.engine.create(framing_id, root, parsed, tools)
             if suite is not None:
                 self._note_objectif(suite["id"], "Mission suivante lancée.", fin=True, suivie=run_id, journal=False)
@@ -2859,6 +2865,16 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
                 continue
             need, due = run["waiting"], run["resume_at"] and run["resume_at"] <= now
             rouverte = due and run["message"] in (CLOSED, RECOVERED_CLOSED_MESSAGE)      # aucune IA n'a manqué : le moteur choisit, comme au départ
+            if need and not rouverte and self._arret_cout(run):
+                if run.get("spent") and run.get("spent_unknown"):
+                    amount = f"{run['spent']:.12g}".replace(".", ",")
+                    raison = f"dépense mesurée de {amount} € et part de coût non vérifiable"
+                else:
+                    raison = "dépense constatée" if run.get("spent") else "coût de la mission non vérifiable"
+                message = f"Reprise automatique arrêtée : {raison}. Votre accord est nécessaire."
+                self.runs.update_run(run["id"], auto_resume=0, resume_at=None, message=message)
+                self.runs.event(run["id"], message)
+                continue
             if rouverte:
                 pass
             elif not due:
@@ -3015,6 +3031,8 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
         """The automatic permission never covers an integrated or now blocked result."""
         if run["head_sha"] == run["base_sha"] or self.engine.integrated(run_id):
             return "skipped", "Contrôle automatique inutile : aucun nouveau résultat à relire."
+        if run.get("spent_unknown"):
+            return "blocked", "Contrôle automatique non lancé : coût de la mission non vérifiable."
         if run.get("spent") or not run["head_sha"] or self.engine.reserves(run)[1]:
             return "blocked", "Contrôle automatique non lancé : preuve bloquante ou coût constaté."
         return None
@@ -3231,6 +3249,10 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
             if attempt is not None and self._read(self._CONTROL_FILE).get(run_id) == attempt:
                 tries = attempt["essais"]
                 stopped = control is not None and control.event.is_set()
+                if attempt.get("auto") and not stopped and (gate := self._auto_result_gate(run_id, self.runs.run(run_id))):
+                    if self._replace_control(run_id, attempt, None):
+                        self._auto_plan_result(run_id, attempt, *gate)
+                    raise
                 allowed = self._auto_allowed(attempt)
                 filt = {"allowed": allowed} if allowed is not None else {}
                 later = self.control_offer(run_id, **filt) if not stopped and tries < self.MAX_CONTROLES else None
