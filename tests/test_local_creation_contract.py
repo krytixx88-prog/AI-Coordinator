@@ -181,3 +181,61 @@ def test_local_patch_diagnostic_reports_exact_search_mismatch_without_writing(tm
     assert _apply_local_search_replace(tmp_path,text,allowed_paths=['target.py'],diagnostics=diagnostics)==[]
     assert diagnostics and 'target.py' in diagnostics[0] and 'introuvable' in diagnostics[0]
     assert target.read_bytes()==original
+
+
+def test_multi_file_edit_context_uses_exact_named_bodies_and_new_target(tmp_path):
+    from orchestrator_local import _multi_file_edit_context
+    source = "import math\n\ndef _cap(v) -> float:\n    return math.degrees(math.atan2(v[1], v[0]))\n"
+    (tmp_path/'engine.py').write_text(source, encoding='utf8')
+    (tmp_path/'ignored.py').write_text("def _cap(v):\n    return 'OUT_OF_SCOPE'\n",encoding='utf8')
+    prompt = "Use _cap in engine.py, add tests_new.py; mentions ignored.py only as unrelated."
+    ctx = _multi_file_edit_context(tmp_path,prompt,('engine.py','tests_new.py'))
+    anchor = "def _cap(v) -> float:\n    return math.degrees(math.atan2(v[1], v[0]))"
+    assert anchor in ctx and source.count(anchor)==1
+    assert 'engine.py' in ctx and 'tests_new.py' not in ctx and 'OUT_OF_SCOPE' not in ctx
+    response = json.dumps({'edits':[{'file':'engine.py','search':anchor,
+                              'replace':anchor+'\n\ndef new():\n    return 1'}],
+                           'creates':[{'file':'tests_new.py','content':'def test_new():\n    assert True\n'}],
+                           'no_changes':False})
+    assert set(_apply_local_search_replace(tmp_path,response,allowed_paths=('engine.py','tests_new.py'))) == {'engine.py','tests_new.py'}
+
+
+def test_multi_file_edit_context_bounded_and_each_file_gets_exact_anchor(tmp_path):
+    from orchestrator_local import _multi_file_edit_context
+    (tmp_path/'a.py').write_text("def long_func(x):\n"+'    x += 1\n'*200+"    return x\n",encoding='utf8')
+    (tmp_path/'b.py').write_text("class Obj:\n    def short_func(self):\n        return 2\n",encoding='utf8')
+    ctx = _multi_file_edit_context(tmp_path,'Use long_func and short_func',('a.py','b.py'),limit=330)
+    assert 'def long_func(x):' in ctx and 'x += 1' not in ctx
+    assert '    def short_func(self):\n        return 2' in ctx
+    assert '### a.py' in ctx and '### b.py' in ctx and len(ctx)<=330
+    assert _multi_file_edit_context(tmp_path,'Use long_func',('a.py','b.py'),limit=10)==''
+
+
+def test_multi_file_edit_context_rejects_protected_data_links_and_known_credentials(tmp_path,monkeypatch):
+    from orchestrator_local import _multi_file_edit_context
+    from orchestrator import through_link as original
+    files=['.git/a.py','secrets/a.py','private/a.py','tests/data/jeu/a.py','credentials.py','root.py','outside.py']
+    for name in files:
+        file=tmp_path/name
+        file.parent.mkdir(parents=True,exist_ok=True)
+        file.write_text('def check():\n    return "DO_NOT_DISCLOSE"\n',encoding='utf8')
+    (tmp_path/'root.py').write_text("key = 'sk-"+"a"*32+"'\ndef check():\n    return 'known token elsewhere'\n",encoding='utf8')
+    monkeypatch.setattr('orchestrator.through_link',lambda root,name:name=='outside.py' or original(root,name))
+    ctx=_multi_file_edit_context(tmp_path,'Use check',(*files,'../escape.py','C:/escape.py','NUL.py','no.py'))
+    assert ctx==''
+
+
+def test_multi_file_edit_context_budget_estimate_includes_anchors_preserves_core(tmp_path):
+    from types import SimpleNamespace
+    from agents import WRITE
+    from orchestrator_local import _multi_file_edit_context, _prepare_local_prompt_for_model
+    (tmp_path/'a.py').write_text('def check(x):\n    return x + 1\n',encoding='utf8')
+    prompt='Rules exact.\n\n--- DONNÉES ---\n'+json.dumps({'demande':'Use check.','cadrage':{'decisions':['Exact.']}})
+    ctx=_multi_file_edit_context(tmp_path,prompt,('a.py','new.py'))
+    seen=[]
+    writer=SimpleNamespace(write_prompt_limit=lambda p,s:seen.append(p) or len(prompt)+len(ctx))
+    sent=_prepare_local_prompt_for_model(writer,WRITE,tmp_path,prompt,{},source_context=ctx)
+    assert sent==prompt+ctx and seen==[sent]
+    writer.write_prompt_limit=lambda p,s:len(ctx)-1
+    with pytest.raises(AgentError,match='Budget'):
+        _prepare_local_prompt_for_model(writer,WRITE,tmp_path,prompt,{},source_context=ctx)

@@ -3104,8 +3104,10 @@ class Orchestrator:
                                                    and len(scope) == 1 and scope[0].endswith('.py') else None)
                     source_refs = (self._framing(run['framing_id'])['payload'].get('sources', ())
                                    if context_path else ())
-                    source_context = _creation_python_context(cwd, sent, create_path=context_path,
-                                                               source_refs=source_refs, limit=2600 if source_refs else 1800) if (create_path or source_refs) else ''
+                    source_context = (_multi_file_edit_context(cwd, sent, scope)
+                                      if mode == WRITE and len(scope) > 1 else
+                                      _creation_python_context(cwd, sent, create_path=context_path,
+                                                               source_refs=source_refs, limit=2600 if source_refs else 1800) if (create_path or source_refs) else '')
                     try:
                         sent = _prepare_local_prompt_for_model(ready, mode, cwd, sent, effective_schema, source_context=source_context)
                     except AgentError as exc:
@@ -7090,6 +7092,7 @@ from orchestrator_local import (
     _local_write_prompt,
     _single_new_local_file,
     _creation_python_context,
+    _multi_file_edit_context,
     _local_creation_schema,
     _validate_local_creation,
     _compact_prompt_for_local as _compact_prompt_for_local,  # compatibility export

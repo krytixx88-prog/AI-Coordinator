@@ -2289,3 +2289,7 @@ Candidat toujours suspendu. Cette preuve couvre le contrôle avancé indépendan
 G1.7 sur une révision réelle, pas son déclenchement automatique ni une chaîne
 complète G1/G3/G5. Préserver Codex comme contrôleur distinct lors de la
 correction, sous vérification de coût actuelle.
+
+## Ecriture locale multi-fichiers : limite trouvee en recette FICSIT, 2 janvier 2027
+
+Mission `8cc6ffaa-f544-4b93-bda1-2eded98f9ceb` sur extrait autorise sans captures privees, base AI Coordinator `555e378`. Quatre variantes locales refusees : trois pour contexte essentiel trop long ; Qwen3.5:9b a rendu un patch syntaxiquement invalide (transaction refusee). Codex a repris, mais la supervision a arrete la mission avant modification pour conserver son controle independant. Aucun resultat fonctionnel FICSIT acquis sur cette tentative. Les ecritures locales de plusieurs fichiers recevaient uniquement les noms de cibles sans ancres de code exactes. Correctif cible : petites ancres des seuls fichiers Python existants et prevus, budget total conserve, exclusions de chemins et de donnees sensibles, refus plutot que troncature du contrat. 40 tests cibles reussis (0,61 s) sur copie de patch ; rejeu exact du perimetre FICSIT, 1 037 caracteres d'ancres (dont les vrais corps de `_tourne` et `_cap`) sans appel IA, sans lecture des captures. Correctif technique demontre, nouvelle recette operationnelle a poursuivre ; ni qualification G5 ni preuve en jeu. Aucune suite globale.
