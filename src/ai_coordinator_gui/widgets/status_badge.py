@@ -5,7 +5,7 @@ from __future__ import annotations
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QWidget
 
-from ..theme import resolve_status_style
+from ..theme import TYPE_SCALE, resolve_status_style
 
 
 class StatusBadge(QWidget):
@@ -48,5 +48,5 @@ class StatusBadge(QWidget):
             self._dot.setVisible(True)
             self._dot.setStyleSheet(f"color: {fg}; font-size: 8px; background: transparent;")
             self._label.setStyleSheet(
-                f"color: {fg}; font-size: 12px; font-weight: 500; background: transparent;"
+                f"color: {fg}; font-size: {TYPE_SCALE['meta']}px; font-weight: 500; background: transparent;"
             )

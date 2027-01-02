@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import re
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSize, Qt
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QProgressBar, QPushButton, QVBoxLayout, QWidget
 
-from ..theme import PALETTE
-from .icons import pixmap
+from ..theme import PALETTE, TYPE_SCALE
+from .icons import icon, pixmap
 
 
 def text(value: str, role: str = "", tone: str = "") -> QLabel:
@@ -59,7 +59,7 @@ def poser_etat(cadre: QFrame, famille: str = "") -> None:
 def pastille(etiquette: QLabel, famille: str) -> None:
     """L'état en un mot, avec les couleurs de sa famille : le même dessin sur tous les écrans."""
     etiquette.setStyleSheet(f"color: {PALETTE[famille + '_fg']}; background: {PALETTE[famille + '_bg']}; border: 1px solid {PALETTE[famille + '_bd']};"
-                            "border-radius: 8px; padding: 2px 8px; font-size: 12px; font-weight: 600;")
+                            f"border-radius: 8px; padding: 2px 8px; font-size: {TYPE_SCALE['meta']}px; font-weight: 600;")
 
 
 def longueur(value: str, limite: int) -> tuple[str, bool]:
@@ -209,13 +209,14 @@ class AidePedagogique(QFrame):
         self.toggle_btn = QPushButton()
         self.toggle_btn.setObjectName("HelpHeader")
         self.toggle_btn.setAccessibleName(titre)
+        self.toggle_btn.setIconSize(QSize(14, 14))
         self.toggle_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.toggle_btn.setStyleSheet(
-            f"QPushButton {{ color: {PALETTE['help_accent']}; font-size: 12px; font-weight: 600; "
+            f"QPushButton {{ color: {PALETTE['help_accent']}; font-size: {TYPE_SCALE['meta']}px; font-weight: 600; "
             "border: 1px solid transparent; background: transparent; padding: 0; text-align: left; }"
             f"QPushButton:focus {{ border: 1px solid {PALETTE['help_accent']}; }}")
         self.body = text(explication)
-        self.body.setStyleSheet(f"color: {PALETTE['help_text']}; font-size: 12px; border: none; background: transparent;")
+        self.body.setStyleSheet(f"color: {PALETTE['help_text']}; font-size: {TYPE_SCALE['secondary']}px; border: none; background: transparent;")
         lay.addWidget(self.toggle_btn)
         lay.addWidget(self.body)
         self.toggle_btn.clicked.connect(lambda: self.set_expanded(not self.is_expanded()))
@@ -226,7 +227,8 @@ class AidePedagogique(QFrame):
 
     def set_expanded(self, expanded: bool) -> None:
         self.body.setVisible(expanded)
-        self.toggle_btn.setText(f"{'▾' if expanded else '▸'}  i  {self._titre}")
+        self.toggle_btn.setText("i  " + self._titre)
+        self.toggle_btn.setIcon(icon("bas" if expanded else "droite", PALETTE["help_accent"], 14))
         self.toggle_btn.setAccessibleDescription("Replier l’aide" if expanded else "Déplier l’aide")
         if self._memoire is not None:
             self._memoire[self._titre] = expanded

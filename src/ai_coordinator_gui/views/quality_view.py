@@ -290,8 +290,7 @@ class QualityView(QWidget):
         layout.addWidget(self.tests_card)
 
         # Contrôles programmés, facultatifs : masqués tant qu'ils ne sont pas configurés
-        self.optional = QLabel("Contrôles programmés : facultatifs et non configurés. Le coordinateur choisit les vérifications "
-                               "aux missions.")
+        self.optional = QLabel("Contrôles programmés : facultatifs et non configurés. Le coordinateur choisit les vérifications à chaque mission.")
         self.optional.setProperty("role", "muted")
         self.optional.setWordWrap(True)
         layout.addWidget(self.optional)

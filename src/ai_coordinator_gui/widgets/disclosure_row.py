@@ -5,7 +5,7 @@ from __future__ import annotations
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
-from ..theme import PALETTE
+from ..theme import PALETTE, TYPE_SCALE
 from .icons import icon
 
 
@@ -51,7 +51,7 @@ class DisclosureRow(QWidget):
         self.meta_label = QLabel(meta)
         self.meta_label.setProperty("role", "meta")
         self.meta_label.setStyleSheet(
-            f"color: {meta_color or PALETTE['text_muted']}; font-size: 12px;"
+            f"color: {meta_color or PALETTE['text_muted']}; font-size: {TYPE_SCALE['meta']}px;"
         )
         head.addWidget(self.meta_label)
 
@@ -76,7 +76,7 @@ class DisclosureRow(QWidget):
         if meta is not None:
             self.meta_label.setText(meta)
         if meta_color is not None:
-            self.meta_label.setStyleSheet(f"color: {meta_color}; font-size: 12px;")
+            self.meta_label.setStyleSheet(f"color: {meta_color}; font-size: {TYPE_SCALE['meta']}px;")
 
     def is_expanded(self) -> bool:
         return self._expanded
