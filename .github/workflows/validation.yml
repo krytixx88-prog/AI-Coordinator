@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       test_files:
-        description: 'Fichiers pytest séparés par des espaces (vide = suite complète)'
+        description: 'Fichiers pytest explicites (vide = suite complète demandée MANUELLEMENT)'
         required: false
         type: string
         default: ''
@@ -22,15 +22,6 @@ on:
           - windows-2022
           - windows-2025
           - windows-11-arm
-  push:
-    branches:
-      - developpement
-      - 'ci/s4-*'
-    paths-ignore:
-      - 'docs/**'
-      - '**.md'
-  pull_request:
-    branches: [developpement]
 
 permissions:
   contents: read
@@ -41,7 +32,7 @@ concurrency:
 
 jobs:
   plan:
-    if: github.event.repository.private == false
+    if: github.event_name == 'workflow_dispatch' && github.event.repository.private == false
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -94,10 +85,10 @@ jobs:
 
   tests:
     needs: plan
-    if: github.event.repository.private == false
-    # Windows 11 is what users have: unlike Windows Server, it lets a confined program open NUL and name its own folder,
+    if: github.event_name == 'workflow_dispatch' && github.event.repository.private == false
+    # Windows 11 is what users have (including targeted isolation tests): unlike Windows Server, it lets a confined program open NUL and name its own folder,
     # which Git needs. The walls are tested there as they are, no right is added to the machine.
-    runs-on: ${{ matrix.group == 'isolated' && 'windows-11-arm' || inputs.windows_image || 'windows-2022' }}
+    runs-on: ${{ matrix.isolated_host == 'true' && 'windows-11-arm' || inputs.windows_image || 'windows-2022' }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -126,7 +117,7 @@ jobs:
           cache-dependency-path: requirements-gui.txt
 
       - name: Node 22 for the enclosure tests (same major version as the Windows Server images)
-        if: matrix.group == 'isolated'
+        if: matrix.isolated_host == 'true'
         uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -236,7 +227,7 @@ jobs:
 
   report:
     needs: [plan, tests]
-    if: always() && needs.plan.result == 'success' && github.event.repository.private == false
+    if: always() && github.event_name == 'workflow_dispatch' && needs.plan.result == 'success' && github.event.repository.private == false
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -275,8 +266,8 @@ jobs:
             --summary-json validation-summary.json \
             --history-out .ci-cache/ci-durations.json
 
-      - name: Save measured durations cache (developpement push only)
-        if: always() && github.event_name == 'push' && github.ref == 'refs/heads/developpement' && hashFiles('.ci-cache/ci-durations.json') != ''
+      - name: Save measured durations cache (manual full on developpement only)
+        if: always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/developpement' && needs.plan.outputs.mode == 'full' && hashFiles('.ci-cache/ci-durations.json') != ''
         uses: actions/cache/save@v4
         with:
           path: .ci-cache/ci-durations.json

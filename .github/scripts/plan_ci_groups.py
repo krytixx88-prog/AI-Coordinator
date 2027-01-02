@@ -359,6 +359,17 @@ def build_plan(
     }
 
 
+def authorize_ci_scope(test_files_raw: str, github_actions: bool, event: str) -> None:
+    """An empty selection means full: only an explicit manual workflow may request it in CI."""
+    if github_actions and not test_files_raw.strip() and event != 'workflow_dispatch':
+        raise ValueError('Full Windows validation requires explicit workflow_dispatch; non-manual empty scope refused.')
+
+
+def group_requires_isolated_host(group: dict) -> bool:
+    """Preserve Win11 ARM / Node isolation environment for manually targeted isolated files too."""
+    return group.get('kind') == 'process_isolated' or bool(set(group.get('files', ())) & set(ISOLATED_FILES))
+
+
 def main() -> int:
     plan_start = time.time()
     parser = argparse.ArgumentParser(description='Plan deterministic CI test groups.')
@@ -374,6 +385,8 @@ def main() -> int:
     parser.add_argument('--github-output', default=os.environ.get('GITHUB_OUTPUT', ''), help='GITHUB_OUTPUT file path')
     parser.add_argument('--skip-github-api', action='store_true', help='Skip fetching run created_at from GitHub API')
     args = parser.parse_args()
+    authorize_ci_scope(args.test_files, os.environ.get('GITHUB_ACTIONS') == 'true',
+                       os.environ.get('GITHUB_EVENT_NAME', ''))
 
     total_runners = parse_runners(args.runners)
     run_ts = None
@@ -402,6 +415,7 @@ def main() -> int:
             'files': ' '.join(g['files']),
             'file_count': len(g['files']),
             'collect_reference': 'true' if g['collect_reference'] else 'false',
+            'isolated_host': 'true' if group_requires_isolated_host(g) else 'false',
         }
         for g in plan['groups']
     ]

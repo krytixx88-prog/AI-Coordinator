@@ -517,6 +517,7 @@ def merge_reports(
         'retry_candidate_files': retry_candidate_files,
         'ok': ok,
         'mode': manifest['mode'],
+        'coverage_scope': 'entire_suite' if manifest['mode'] == 'full' else 'selected_files',
         'total_runners_planned': manifest.get('total_runners_planned', len(planned_groups)),
         'reference_collector_group': manifest.get('reference_collector_group'),
         'balance_source': manifest.get('balance_source'),
@@ -592,9 +593,11 @@ def merge_reports(
 
 def format_markdown_summary(summary: dict) -> str:
     t = summary['totals']
+    scope = 'suite complète' if summary['mode'] == 'full' else 'sélection ciblée uniquement — suite complète non exécutée'
     lines = [
         f"## Validation Windows S4 consolidée — {'SUCCÈS' if summary['ok'] else 'ÉCHEC'}",
         '',
+        f"- **Portée du résultat** : {scope}.",
         f"- **Mode** : `{summary['mode']}` · **{summary['total_runners_planned']} runners Windows** · équilibrage `{summary['balance_source']}` · poids `{summary['weight_source']}`",
         f"- **Tests JUnit** : {t['tests']} total · {t['failures']} échec(s) · {t['errors']} erreur(s) · {t['skipped']} ignoré(s)",
         f"- **Couverture par identifiant pytest** : {summary['observed_nodeids_count']} / {summary['expected_nodeids_count']} (`complete_coverage={summary['complete_coverage']}`, `junit_count_matches={summary['junit_count_matches']}`)",

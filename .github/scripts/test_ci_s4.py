@@ -96,6 +96,29 @@ class _FakeResp(io.BytesIO):
 
 
 class PlanTests(unittest.TestCase):
+    def test_non_manual_full_scope_is_rejected(self):
+        for event in ('push', 'pull_request', 'schedule', 'repository_dispatch', ''):
+            for files in ('', ' ', chr(10)):
+                with self.subTest(event=event, files=files):
+                    with self.assertRaises(ValueError):
+                        plan_ci_groups.authorize_ci_scope(files, True, event)
+        plan_ci_groups.authorize_ci_scope('', True, 'workflow_dispatch')
+        plan_ci_groups.authorize_ci_scope('tests/test_groupes.py', True, 'push')
+        plan_ci_groups.authorize_ci_scope('', False, '')
+
+    def test_targeted_isolation_uses_supported_host_and_does_not_expand_scope(self):
+        for selected, needs_isolation in (
+            ('tests/test_groupes.py', False),
+            ('tests/test_enclosure.py', True),
+            ('tests/test_groupes.py tests/test_mxc.py', True),
+        ):
+            plan = plan_ci_groups.build_plan(REPO_ROOT, test_files_raw=selected)
+            self.assertEqual(plan['mode'], 'targeted')
+            self.assertEqual(plan['total_runners_planned'], 1)
+            group, = plan['groups']
+            self.assertEqual(group['files'], sorted(selected.split()))
+            self.assertEqual(plan_ci_groups.group_requires_isolated_host(group), needs_isolation)
+
     def test_default_is_four_total_runners_including_specialists(self):
         plan = plan_ci_groups.build_plan(REPO_ROOT, plan_start_epoch=100.0, plan_end_epoch=103.0)
         self.assertEqual(plan['mode'], 'full')
@@ -285,6 +308,20 @@ class NodeidHelperTests(unittest.TestCase):
 
 
 class MergeJunitTests(unittest.TestCase):
+    def test_targeted_green_is_explicitly_not_full_coverage(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp)
+            mpath, res, g1, _ = self._build_fixture(p)
+            for path in (mpath, g1 / 'expected-nodeids.json'):
+                data = json.loads(path.read_text(encoding='utf-8'))
+                data['mode'] = 'targeted'
+                path.write_text(json.dumps(data), encoding='utf-8')
+            summary = merge_junit.merge_reports(mpath, res, p / 'merged.xml', p / 'summary.json')
+            self.assertTrue(summary['ok'])
+            self.assertTrue(summary['complete_coverage'])
+            self.assertEqual(summary['coverage_scope'], 'selected_files')
+            self.assertIn('suite complète non exécutée', merge_junit.format_markdown_summary(summary))
+
     def _build_fixture(self, tmp: Path, *, timing_source: str = 'github_api_created_at'):
         manifest = {
             'schema_version': 2,
@@ -807,23 +844,31 @@ class MergeJunitTests(unittest.TestCase):
 
 
 class WorkflowInvariantsTests(unittest.TestCase):
+    def test_global_validation_is_manual_only(self):
+        text = WORKFLOW_PATH.read_text(encoding='utf-8')
+        triggers = text.split('permissions:', 1)[0].split('on:', 1)[1]
+        self.assertIn('  workflow_dispatch:', triggers)
+        self.assertNotIn('\n  push:', triggers)
+        self.assertNotIn('\n  pull_request:', triggers)
+        self.assertIn("github.event_name == 'workflow_dispatch'", text)
+
     def test_workflow_protections_and_s4_constraints(self):
         text = WORKFLOW_PATH.read_text(encoding='utf-8')
         self.assertIn('timeout-minutes: 45', text)
         self.assertIn("default: '4'", text)
-        self.assertIn("- 'ci/s4-*'", text)
+        self.assertNotIn("- 'ci/s4-*'", text)
         self.assertIn('permissions:\n  contents: read', text)
         self.assertIn('cancel-in-progress: false', text)
         self.assertIn('QT_QPA_PLATFORM: offscreen', text)
         self.assertNotIn('PYTHONPATH:', text)
         self.assertIn('Verify S4 CI tools', text)
         self.assertIn('python -m ai_coordinator_gui --help', text)
-        self.assertIn("runs-on: ${{ matrix.group == 'isolated' && 'windows-11-arm' || inputs.windows_image || 'windows-2022' }}", text)
+        self.assertIn("runs-on: ${{ matrix.isolated_host == 'true' && 'windows-11-arm' || inputs.windows_image || 'windows-2022' }}", text)
         self.assertIn("ci-durations-${{ inputs.windows_image || 'windows-2022' }}-py312-", text)
         self.assertIn("cache: 'pip'", text)
         self.assertIn('DEVNULL', text)
         self.assertIn('actions/cache/restore@v4', text)
-        self.assertIn("github.event_name == 'push' && github.ref == 'refs/heads/developpement'", text)
+        self.assertIn("github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/developpement' && needs.plan.outputs.mode == 'full'", text)
         self.assertEqual(text.count('github.event.repository.private == false'), 3)
         self.assertEqual(text.count('persist-credentials: false'), 3)
         # Ensure PowerShell regex has no embedded newline and is anchored with $
