@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from method import plural
+from agents import LEVELS as NIVEAUX_IA
 from PySide6.QtCore import Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
@@ -49,6 +50,22 @@ ACTIVE = ("queued", "running", "suspended", "attention")
 # Un point de fiabilité : ce qu'il vaut, dit en mots, jamais en note. « À corriger » est rouge s'il bloque, jaune s'il attend votre accord.
 LEVELS = {"critique": ("À corriger", presentation("bloque")[0]), "a_voir": ("À lire", presentation("vigilance")[0]),
           "confirme": ("Confirmé", presentation("reussi")[0])}
+
+
+def framing_author_text(step, agent):
+    final = (step.get('framing_authorship') or {}).get('final')
+    recorded = final if final is not None else step
+    model = recorded.get('model') or 'modèle non communiqué'
+    if recorded.get('model_source') == 'historical_unique':
+        model += ' (historique)'
+    level = NIVEAUX_IA.get(recorded.get('level'), 'non renseigné')
+    return f'{agent} · {model} · niveau {level}' if agent else ''
+
+
+def framing_participants(step):
+    return [f'{p.get("label", p["agent"])} · {p["model"] or "modèle non communiqué"} · '
+            f'niveau {NIVEAUX_IA.get(p["level"], "non renseigné")} · {plural(p["calls"], "appel")} '
+            f'({p["rejected"]} rejeté(s))' for p in (step.get('framing_authorship') or {}).get('participants', ())]
 
 
 def etat_mission(run: dict, integree: bool) -> str:
@@ -246,12 +263,17 @@ class StepRow(QWidget):
         self.status.setStyleSheet(f"color: {PALETTE[color]};")
         self.title.setText(step["title"])
         who = agent if step["agent"] or step["state"] != "skipped" else ""
+        framing = step.get("kind") == "framing"
         self.agent.setText(" · ".join(filter(None, (
-            who, step.get("model") if who else "", step.get("activity") if who and step["state"] == "running" else "",
+            framing_author_text(step, who) if framing else who,
+            step.get("model") if who and not framing else "", step.get("activity") if who and step["state"] == "running" else "",
             (live_text if step["state"] == "running" else duration_text)(seconds) if seconds >= 1 else "",
             f"{step['attempts']} passages" if step["attempts"] > 1 else "",
             "travail commencé conservé" if started and (step.get("partial") or {}).get("difference") else ""))))
         parts = [detail.get("text", "")]
+        participants = framing_participants(step) if framing else []
+        if participants:
+            parts.append("Appels du cadrage (relais et rejets inclus) :\n" + "\n".join(participants))
         if detail.get("files"):
             parts.append("Fichiers : " + ", ".join(detail["files"]))
         parts += [f"{r['command']} (code {r['code']})\n{r['output'][-3000:]}"
@@ -276,6 +298,7 @@ class MissionsView(QWidget):
         self._vm = viewmodel
         self._run_id: str | None = None
         self._rows: list[StepRow] = []
+        self._framing_cache = (None, None)  # fixed when an approved framing becomes a mission
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -644,6 +667,17 @@ class MissionsView(QWidget):
         service = self._vm.coordination
         view = service.overview(self._run_id)
         run, steps = view["run"], view["steps"]
+        fid = run.get("framing_id")
+        cache_key = (getattr(service.runs, "path", None), fid)
+        if fid and self._framing_cache[0] != cache_key:
+            evidence = service.runs.framing_authorship(fid)
+            self._framing_cache = (cache_key, {**evidence, "participants": [
+                {**p, "label": service.agent_label(p["agent"])} for p in evidence["participants"]]})
+        if fid and self._framing_cache[1] is not None:
+            evidence = self._framing_cache[1]
+            final = evidence.get("final")
+            steps = [{**s, "framing_authorship": evidence, **({"agent": final["agent"]} if final else {})}
+                     if s["kind"] == "framing" else s for s in steps]
         state, current = run["state"], view["now"]
         if self._shown not in (None, (run["id"], state)):
             self.recharger()   # compteurs et liste suivent le même changement
@@ -895,7 +929,10 @@ class MissionsView(QWidget):
             volet.set_expanded(groupe["ouvert"])      # rien de grave ne reste replié
             self.result_layout.addWidget(volet)
         fichiers = list(dict.fromkeys(f for s in steps for f in (s["detail"] or {}).get("files", [])))
-        agents = [f"{s['title']} : {service.agent_label(s['agent'])}" + (f" · {s['model']}" if s.get("model") else "") for s in steps if s["agent"]]
+        agents = [f"{s['title']} : " + (framing_author_text(s, service.agent_label(s['agent'])) if s["kind"] == "framing" else
+                  service.agent_label(s['agent']) + (f" · {s['model']}" if s.get("model") else ""))
+                  for s in steps if s["agent"]]
+        agents += ["Appels du cadrage : " + line for s in steps if s["kind"] == "framing" for line in framing_participants(s)]
         preuves = DisclosureRow("Preuves et détails techniques", meta=", ".join(filter(None, (
             f"{len(found['remplis'])} critères remplis" if len(found["remplis"]) > 1 else "", plural(len(fichiers), "fichier") if fichiers else ""))))
         for title, lines in (("Avis complet du contrôle", resume), ("Historique des contrôles", bilan["controles"]), ("Vérifications lancées", [f"{service.engine.shown_command(run, r)} : {service.engine._verdict(run, r)}" for r in (run["tests"] or {}).get("results", [])]),

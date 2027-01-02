@@ -2663,9 +2663,10 @@ class Orchestrator:
         sha = head(root)
         self.store.create_framing_missions(framing_id)
         run_id = str(uuid4())
-        author = self.runs.author(framing_id) or {'agent': '', 'duration_s': 0}
+        author = self.runs.framing_authorship(framing_id)['final'] or {'agent': '', 'duration_s': 0}
         steps = [dict(kind='framing', title='Cadrage et réflexion', state='completed',
-                      agent=author['agent'], duration_s=author['duration_s']),
+                      agent=author['agent'], model=author.get('model') or '', level=author.get('level') or 0,
+                      duration_s=author['duration_s']),
                  *([dict(kind='baseline', title=BASELINE)] if commands or (tools or {}).get('checks') else []),
                  dict(kind='planning', title='Planification et attribution')]
         steps += [dict(kind='development', lot=i, title=lot_title(lot)) for i, lot in enumerate(lots)]
@@ -7036,7 +7037,17 @@ class Orchestrator:
             lines.append(f'- Appels à une IA pendant la mission : {len(calls)}, dont {failed} sans résultat ; '
                          + (self._tokens(calls) if len(known) == len(calls) else 'jetons non tous communiqués'))
         lines += ['', '## Étapes', '', '| Étape | Agent | Raison du choix | Durée | Essais |', '|---|---|---|---|---|']
+        framing_authorship = self.runs.framing_authorship(run['framing_id'])
+        def presented_author(person):
+            who = names.get(person['agent'], person['agent'] or '-')
+            model = person.get('model') or 'modèle non communiqué'
+            historical = ' (appel historique)' if person.get('model_source') == 'historical_unique' else ''
+            level = LEVELS.get(person.get('level'), 'non renseigné')
+            return f'{who} {model}{historical}, niveau {level}'.replace('|', '/')
+
         def shown_authors(s):
+            if s['kind'] == 'framing' and framing_authorship['final']:
+                return presented_author(framing_authorship['final'])
             authors = (written_by(s) if s['kind'] in ('development', 'correction') else
                        [(s['agent'], s['model'], None)])  # no competence level needed for display-only stages
             return ', '.join(dict.fromkeys((names.get(who, who or '—') + (' ' + model if model else '')).replace('|', '/')
@@ -7044,6 +7055,10 @@ class Orchestrator:
 
         lines += [f'| {s["title"].replace("|", "/")} | {shown_authors(s)} | {s["reason"] or "—"} | '
                   f'{s["duration_s"]:.0f} s | {s["attempts"]} |' for s in steps if s['kind'] != 'delivery']
+        if framing_authorship['participants']:
+            participants = [f'{presented_author(p)} : {p["calls"]} appel(s), {p["rejected"]} rejeté(s)'
+                            for p in framing_authorship['participants']]
+            lines += ['', 'Appels du cadrage (y compris les relais et rejets) : ' + ' ; '.join(participants)]
         if payload.get('decisions'):
             lines += ['', '## Vos décisions', ''] + [f'- {l}' for l in payload['decisions']]
         choices = (run['tools'] or {}).get('choices', [])

@@ -23,6 +23,7 @@ from agents import ADVANCED, ECONOMY, LEVELS, PREFERENCE_NON, READ, STANDARD, Ag
 from framing import analyze, conversation
 from framing_sources import selectionner_sources, utile_a, collect_project, inventaire, selection, collect_named_code_sources, CODE_SUFFIXES
 from local_history import prefix
+from run_store import framing_level, framing_model
 
 OPINION_SCHEMA = {
     'type': 'object', 'additionalProperties': False,
@@ -144,11 +145,11 @@ def local_state(root, limit=60, seconds=15):
     ])
 
 
-def measured(measures, sent, result):
+def measured(measures, sent, result, *, level=None):
     """What one framing call really cost, as the agent reports it; nothing is guessed."""
     if measures is not None:
         measure = {'agent': result.agent_id, 'model': result.model, 'duration_s': result.duration_s, 'sent_chars': len(sent),
-                   'usage': result.usage or {}, 'cost': result.cost}
+                   'usage': result.usage or {}, 'cost': result.cost, 'level': framing_level(level)}
         measures.append(measure)
         return measure
     return None
@@ -327,7 +328,7 @@ class _AgentProvider:
 
     _EXPLICIT_NOTE = '\n[Fichiers locaux autoris\u00e9s transmis comme contexte :] Sources S ci-dessous ; ne pas annexer les fichiers absents.'
 
-    def __init__(self, agent, cwd, cancel, measures=None, watch=None, gratuit='', *, explicit_sources=False, relay_factory=None):
+    def __init__(self, agent, cwd, cancel, measures=None, watch=None, gratuit='', *, explicit_sources=False, relay_factory=None, level=None):
         self.gratuit = gratuit
         self.agent, self.cwd, self.cancel, self.measures, self.watch = agent, cwd, cancel, measures, watch
         self.context_budget = _local_context_budget(agent)
@@ -335,6 +336,7 @@ class _AgentProvider:
         self.explicit_sources = explicit_sources and getattr(agent, 'local', False)
         self.relay_factory, self._relay = relay_factory, None
         self.final_agent = agent
+        self.level, self.reported_models = framing_level(level), []
         if self.explicit_sources and self.context_budget:
             self.context_budget = {**self.context_budget, 'max_input_chars': max(
                 1, self.context_budget['max_input_chars'] - len(self._EXPLICIT_NOTE))}
@@ -345,6 +347,15 @@ class _AgentProvider:
             factory, self.relay_factory = self.relay_factory, None
             self._relay = factory()
         return self._relay
+
+    def author_metadata(self):
+        # Only the provider that supplied the chosen final framing is its
+        # author. In the absence of an unambiguous reported model (cached or
+        # mixed responses), do not substitute its configured alias.
+        winner = self._relay if self._relay is not None and self.final_agent is self._relay.agent else self
+        models = winner.reported_models
+        return {'model': models[0] if models and None not in models and len(set(models)) == 1 else None,
+                'level': winner.level if models else None, 'metadata_recorded': True}
 
     def _prompt(self, rules, data):
         if self.explicit_sources:
@@ -365,7 +376,8 @@ class _AgentProvider:
         sent = self._prompt(rules, data)
         agent = self.agent
         if self.watch is not None:
-            self.watch(f'Consigne envoyée à {agent.label}, première réponse attendue')
+            level = LEVELS.get(self.level, 'non renseigné')
+            self.watch(f'Consigne envoyée à {agent.label}, modèle demandé {agent.model or "par défaut"}, niveau {level} : première réponse attendue')
             agent = agent.watched(self.watch)
         start = time.monotonic()
         try:
@@ -375,12 +387,14 @@ class _AgentProvider:
                 # Adapter-side rejection happens before framing receives any raw JSON.
                 # Do not attribute the previous successful chunk's cost to this call.
                 measure = {'agent': agent.id, 'model': '', 'duration_s': time.monotonic() - start,
-                           'usage': {}, 'cost': None, **getattr(exc, 'answer_measure', {}), 'sent_chars': len(sent)}
+                           'usage': {}, 'cost': None, **getattr(exc, 'answer_measure', {}), 'sent_chars': len(sent),
+                           'level': self.level}
                 exc.framing_measure = measure
                 if self.measures is not None:
                     self.measures.append(measure)
             raise
-        measured(self.measures, sent, result)
+        self.reported_models.append(framing_model(result.model))
+        measured(self.measures, sent, result, level=self.level)
         return json.dumps(result.data, ensure_ascii=False)
 
 
@@ -463,7 +477,7 @@ def sujet_demande(store, project_id, idea, parent_id=None):
 
 def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None, tools=None,
             facts=None, method=None, precedents=None, manifest=None, measures=None, watch=None, choix_gratuit=None,
-            niveau_operation=None, partie=None):
+            niveau_operation=None, partie=None, author_meta=None):
     """Produce one framing draft with the coordinator; return (framing_id, agent_id).
 
     ``precedents`` ({path: oid}) skips unchanged documents; ``manifest``, when a
@@ -504,6 +518,12 @@ def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None,
                       f'{LEVELS[relais.level]} par {relais.agent.label}.')
             return relais
     choix = choisir()
+    selected_levels = {choix.agent.key: choix.level}
+    def choisir_suivant(exclus):
+        autre = choisir(exclus)
+        selected_levels[autre.agent.key] = autre.level
+        return autre.agent
+
     parties = decomposition_locale(idea)
     if watch is not None and niveau_operation is not None:
         watch(f'Reprise documentaire : {len(method["releve"])} énoncés relevés localement ; consolidation au niveau {LEVELS[niveau_selection]} confiée à {choix.agent.label}')
@@ -620,10 +640,10 @@ def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None,
                 if watch is not None:
                     watch(f'Relais du cadrage borné au niveau {LEVELS[STANDARD]} : {choice.agent.label} ({choice.agent.model or "défaut"})')
                 return _AgentProvider(choice.agent.written_once(), folder, cancel, measures, watch, voeu,
-                                      explicit_sources=True)
+                                      explicit_sources=True, level=choice.level)
 
             provider = _AgentProvider(selected.lighter() if light else selected.written_once(), folder, cancel,
-                                      measures, watch, voeu, explicit_sources=ciblee,
+                                      measures, watch, voeu, explicit_sources=ciblee, level=selected_levels.get(selected.key),
                                       relay_factory=relay_factory if ciblee and niveau_selection <= STANDARD
                                       and getattr(selected, 'local', False) else None)
             ident = analyze(store, project_id, idea, sources, named['missing'], provider,
@@ -632,9 +652,11 @@ def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None,
                             partie=partie, require_complete_sources=ciblee,
                             named_source_refs=tuple(named['sources']))
             final_agent = provider.final_agent
+            if author_meta is not None:
+                author_meta.update(provider.author_metadata())
             return ident
 
-        framing_id, agent = _call(pool, agent, work, cancel, select=lambda excluded: choisir(excluded).agent,
+        framing_id, agent = _call(pool, agent, work, cancel, select=choisir_suivant,
                                   refus=_refus(pool, voeu, level=niveau_selection))
         agent = final_agent or agent
     if manifest is not None:
@@ -684,11 +706,14 @@ def classer(pool, cancel=None, measures=None, gratuit='', *, checkpoint=None, on
 
         niveau = ADVANCED if fort else STANDARD
         demande = niveau if gratuit else ADVANCED
+        selected_levels = {}
 
         def choisir(exclus=()):
             try:
                 # Preserve the normal policy and the level required for a sensitive batch.
-                return cadreur(pool, gratuit, demande, exclus).agent
+                choice = cadreur(pool, gratuit, demande, exclus)
+                selected_levels[choice.agent.key] = choice.level
+                return choice.agent
             except AgentError as exc:
                 if gratuit or fort or exc.kind not in ("unavailable", "quota", "auth"):
                     raise
@@ -701,6 +726,7 @@ def classer(pool, cancel=None, measures=None, gratuit='', *, checkpoint=None, on
                                      exclude=(*exclus, *hors_local))
                 if relais is None:
                     raise
+                selected_levels[relais.agent.key] = relais.level
                 return relais.agent
 
         premier = choisir()  # refused before anything is made if no competent relay
@@ -854,7 +880,7 @@ def classer(pool, cancel=None, measures=None, gratuit='', *, checkpoint=None, on
                 result = measure = None
                 try:
                     result = appel_autorise(selected_agent, gratuit, envoye, cwd=vide, mode=READ, schema=schema, cancel=cancel)
-                    measure = measured(measures, envoye, result)
+                    measure = measured(measures, envoye, result, level=selected_levels.get(selected_agent.key))
                     response = _validate_batch(result.data, batch_data)
                     remember(key, {'kind': 'answer', 'data': response})
                     return response
@@ -865,7 +891,7 @@ def classer(pool, cancel=None, measures=None, gratuit='', *, checkpoint=None, on
                         if measure is None:
                             measure = {'agent': selected_agent.id, 'model': '', 'duration_s': time.monotonic() - start,
                                        'usage': {}, 'cost': None, **getattr(exc, 'answer_measure', {}),
-                                       'sent_chars': len(envoye)}
+                                       'sent_chars': len(envoye), 'level': framing_level(selected_levels.get(selected_agent.key))}
                             if measures is not None:
                                 measures.append(measure)
                         if on_rejected is not None:

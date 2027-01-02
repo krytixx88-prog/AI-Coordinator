@@ -750,7 +750,7 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
                 sources_connues = manifeste.get("sources", {}) if manifeste.get("sources_version") == 2 else {}
                 self._ecrire_manifeste(project_id, sources_connues, manifeste.get("inventaire"),
                                        framing_id, empreintes, releve["laisses"])
-                self.runs.set_author(framing_id, lecture["agent"], time.time() - start)
+                self.runs.set_author(framing_id, lecture["agent"], time.time() - start, metadata_recorded=True)
                 mesures.attach(framing_id)
                 return framing_id
         niveau_operation = None
@@ -769,13 +769,14 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
 
                 niveau_operation = STANDARD
         manifeste_sortie: dict = {}
+        auteur: dict = {"metadata_recorded": True}
         def cadrer(niveau):
             return reflect(
                 self.store, project_id, root, idea, self.pool, parent_id=parent_id, choix_gratuit=choix_gratuit,
                 cancel=self._reflection, tools=tools, facts=facts,
                 method=methode, precedents=precedents,
                 manifest=manifeste_sortie, measures=mesures, watch=self._dire_reflexion,
-                niveau_operation=niveau, partie=partie)
+                niveau_operation=niveau, partie=partie, author_meta=auteur)
 
         try:
             framing_id, agent = cadrer(niveau_operation)
@@ -799,7 +800,7 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
                                    releve["laisses"], sorted({e["source"] for e in omis}))
         if lecture:
             self._garder_exigences(project_id, framing_id, lecture)
-        self.runs.set_author(framing_id, agent, time.time() - start)
+        self.runs.set_author(framing_id, agent, time.time() - start, **auteur)
         mesures.attach(framing_id)
         if essai:
             self._dire_reflexion("Termine l'essai des tests du projet sur une copie")

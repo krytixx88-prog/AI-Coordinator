@@ -2,6 +2,7 @@
 from contextlib import contextmanager
 import json
 import math
+import re
 import sqlite3
 import time
 from uuid import uuid4
@@ -29,15 +30,25 @@ def measured_number(value):
             type(value) is float and math.isfinite(value) and value >= 0)
 
 
+def framing_level(value):
+    """The level chosen at the time, never an inferred catalogue level."""
+    return value if type(value) is int and value in (1, 2, 3) else None
+
+
+def framing_model(value):
+    """Reported model identifier, not the configured alias or an instruction."""
+    return value if isinstance(value, str) and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._:/@+\-]{0,199}', value) else None
+
+
 def _framing_values(m):
     usage = m.get('usage')
     usage = usage if isinstance(usage, dict) else {}
     inputs = ('input_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens', 'input')
     invalid_input = any(usage.get(k) is not None and not measured_number(usage[k]) for k in inputs)
     output = usage.get('output_tokens', usage.get('output'))
-    return (time.time(), m['agent'], m['model'], m['duration_s'], m['sent_chars'],
+    return (time.time(), m['agent'], framing_model(m.get('model')) or '', m['duration_s'], m['sent_chars'],
             None if invalid_input else tokens_read(usage), output if measured_number(output) else None,
-            m.get('cost') if measured_number(m.get('cost')) else None)
+            m.get('cost') if measured_number(m.get('cost')) else None, framing_level(m.get('level')))
 
 
 class FramingCallLog(list):
@@ -57,7 +68,7 @@ class FramingCallLog(list):
             raise ValueError('Le cadrage est déjà rattaché à ses appels.')
         with self.store.transaction() as db:
             row = db.execute('INSERT INTO framing_calls(framing_id,project_id,attempt_id,at,agent,model,duration_s,'
-                             'sent_chars,tokens_in,tokens_out,cost) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+                             'sent_chars,tokens_in,tokens_out,cost,level) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
                              ('', self.project_id, self.attempt_id, *_framing_values(measure))).lastrowid
         super().append(measure)
         self._rows_by_identity[id(measure)] = row
@@ -147,6 +158,23 @@ class RunStore:
 
                 framing_id TEXT PRIMARY KEY, agent TEXT NOT NULL, duration_s REAL NOT NULL)""")
 
+            # Older releases insert authors positionally. Keep that table
+            # intact so a rollback can still record framing authorship.
+            db.execute("""CREATE TABLE IF NOT EXISTS author_metadata(
+                framing_id TEXT PRIMARY KEY, agent TEXT NOT NULL, duration_s REAL NOT NULL,
+                model TEXT, level INTEGER)""")
+            # Even an old binary's identical REPLACE must not retain newer
+            # metadata for another acceptance of the same framing id.
+            for event in ('INSERT', 'UPDATE'):
+                db.execute(f"""CREATE TRIGGER IF NOT EXISTS author_metadata_after_{event.lower()}
+                    AFTER {event} ON authors BEGIN
+                    DELETE FROM author_metadata WHERE framing_id=NEW.framing_id;
+                    END""")
+            db.execute("""CREATE TRIGGER IF NOT EXISTS author_metadata_after_delete
+                AFTER DELETE ON authors BEGIN
+                DELETE FROM author_metadata WHERE framing_id=OLD.framing_id;
+                END""")
+
             # Added without a new version number: an earlier release simply ignores it.
 
             db.execute("""CREATE TABLE IF NOT EXISTS framing_calls(
@@ -159,7 +187,7 @@ class RunStore:
             # means that the actual call is saved but the draft is not attached yet.
             framing_columns = {r['name'] for r in db.execute('PRAGMA table_info(framing_calls)')}
             for name, kind in (('project_id', 'TEXT'), ('attempt_id', 'TEXT'), ('cost', 'REAL'),
-                               ('rejected', 'INTEGER NOT NULL DEFAULT 0')):
+                               ('rejected', 'INTEGER NOT NULL DEFAULT 0'), ('level', 'INTEGER')):
                 if name not in framing_columns:
                     db.execute(f'ALTER TABLE framing_calls ADD COLUMN {name} {kind}')
             db.execute('CREATE INDEX IF NOT EXISTS framing_calls_project ON framing_calls(project_id,framing_id)')
@@ -535,13 +563,15 @@ class RunStore:
 
 
 
-    def set_author(self, framing_id, agent, duration_s):
+    def set_author(self, framing_id, agent, duration_s, *, model=None, level=None, metadata_recorded=False):
 
         with self.transaction() as db:
 
-            db.execute('INSERT OR REPLACE INTO authors VALUES(?,?,?)',
-
+            db.execute('INSERT OR REPLACE INTO authors(framing_id,agent,duration_s) VALUES(?,?,?)',
                        (framing_id, agent, duration_s))
+            if metadata_recorded or model is not None or level is not None:
+                db.execute('INSERT INTO author_metadata(framing_id,agent,duration_s,model,level) VALUES(?,?,?,?,?)',
+                           (framing_id, agent, duration_s, framing_model(model), framing_level(level)))
 
 
 
@@ -549,8 +579,8 @@ class RunStore:
 
         with self.transaction() as db:
 
-            db.executemany('INSERT INTO framing_calls(framing_id,at,agent,model,duration_s,sent_chars,tokens_in,tokens_out,cost) '
-                           'VALUES(?,?,?,?,?,?,?,?,?)', [(framing_id, *_framing_values(m)) for m in measures])
+            db.executemany('INSERT INTO framing_calls(framing_id,at,agent,model,duration_s,sent_chars,tokens_in,tokens_out,cost,level) '
+                           'VALUES(?,?,?,?,?,?,?,?,?,?)', [(framing_id, *_framing_values(m)) for m in measures])
 
     def begin_framing_calls(self, project_id):
         return FramingCallLog(self, project_id)
@@ -587,6 +617,39 @@ class RunStore:
         return rows[0] if rows else None
 
 
+
+    def framing_authorship(self, framing_id):
+        """Read-only projection of final authorship and actual framing calls.
+
+        An old author has no stored model/level. The sole reported model of
+        that author's non-rejected calls can be shown as historical evidence,
+        never a guessed level or the alias configured today. A new explicit
+        unknown is not subsequently filled by an unrelated call.
+        """
+        with self.transaction() as db:
+            author = db.execute('SELECT a.*, m.model, m.level, m.framing_id AS metadata_recorded '
+                                'FROM authors a LEFT JOIN author_metadata m ON a.framing_id=m.framing_id '
+                                'AND a.agent=m.agent AND a.duration_s=m.duration_s WHERE a.framing_id=?',
+                                (framing_id,)).fetchone()
+            calls = [dict(row) for row in db.execute('SELECT agent,model,level,rejected FROM framing_calls '
+                                                    'WHERE framing_id=? ORDER BY id', (framing_id,))]
+        final = None
+        if author is not None:
+            model = framing_model(author['model'])
+            source = 'reported' if model else None
+            if not model and not author['metadata_recorded']:
+                own = [framing_model(c['model']) for c in calls if c['agent'] == author['agent'] and not c['rejected']]
+                if own and None not in own and len(set(own)) == 1:
+                    model, source = own[0], 'historical_unique'
+            final = {'agent': author['agent'], 'model': model, 'level': framing_level(author['level']),
+                     'duration_s': author['duration_s'], 'model_source': source}
+        grouped = {}
+        for call in calls:
+            key = (call['agent'], framing_model(call['model']), framing_level(call['level']))
+            item = grouped.setdefault(key, dict(zip(('agent', 'model', 'level'), key)) | {'calls': 0, 'rejected': 0})
+            item['calls'] += 1
+            item['rejected'] += int(bool(call['rejected']))
+        return {'final': final, 'participants': list(grouped.values())}
 
     def add_opinion(self, framing_id, agent, content):
 
