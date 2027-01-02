@@ -423,7 +423,6 @@ class MissionsView(QWidget):
         self.wait_text, self.wait_off = label("", "subtitle"), link("Annuler ce contrôle programmé")
         self.wait_off.clicked.connect(self._annuler_controle)
         body.addWidget(self.wait_text)
-        body.addWidget(self.wait_off, 0, Qt.AlignmentFlag.AlignLeft)
         body.addWidget(hairline())
         line = QHBoxLayout()
         line.addWidget(label("Déroulement de la mission", "sectionTitle"), 1)
@@ -439,6 +438,17 @@ class MissionsView(QWidget):
         body.addWidget(self.steps_box)
 
         # Sous la fiche comme dans la maquette, mais toujours visibles quand la liste défile
+        # Le statut et le retrait d'un accord restent visibles près des actions,
+        # même sur une petite fenêtre. Le détail daté reste dans la fiche.
+        self.control_footer = QWidget()
+        footer = QHBoxLayout(self.control_footer)
+        footer.setContentsMargins(16, 0, 24, 0)
+        footer.setSpacing(8)
+        self.control_status = label("", "subtitle")
+        footer.addWidget(self.control_status, 1)
+        footer.addWidget(self.wait_off, 0, Qt.AlignmentFlag.AlignRight)
+        self.control_footer.hide()
+        outer.addWidget(self.control_footer)
         self.commands = QWidget()
         actions = QHBoxLayout(self.commands)
         actions.setContentsMargins(16, 8, 24, 16)
@@ -567,6 +577,7 @@ class MissionsView(QWidget):
         self._shown = None
         self._trust = None
         self.commands.setVisible(shown)
+        self.control_footer.hide()
         if project is not None and getattr(project, "kind", "") == "operation":
             self.empty.setText("Aucune mission en cours pour cette opération. Utilisez les outils rapides depuis Projet, "
                                "ou formulez une demande si une mission est nécessaire.")
@@ -721,13 +732,23 @@ class MissionsView(QWidget):
         if conclusion:
             pastille(self.state, TEINTES[conclusion["ton"]][1])
         waiting = trust.get("attente", "") if delivered and not self._deep_runner.busy() else ""
-        auto_waiting = service.auto_control_state(run) in ("pending", "planned")
+        auto_state = service.auto_control_state(run)
+        auto_waiting = auto_state in ("pending", "planned")
         if auto_waiting and not waiting and not self._deep_runner.busy():
             waiting = "Contrôle approfondi automatique autorisé, en attente."
         self.wait_text.setText(waiting)
         self.wait_text.setVisible(bool(waiting))
         self.wait_off.setText("Retirer l'accord de contrôle" if auto_waiting else "Annuler ce contrôle programmé")
-        self.wait_off.setVisible(auto_waiting or bool(waiting and service.planned_control(run["id"])))
+        scheduled = bool(service.planned_control(run["id"])) if waiting or auto_state == "planned" else False
+        withdraw = auto_waiting or bool(waiting and scheduled)
+        self.wait_off.setVisible(withdraw)
+        short = ("Contrôle approfondi automatique : accord actif" if auto_waiting and self._deep_runner.busy() else
+                 "Contrôle approfondi automatique : programmé" if auto_state == "planned" and scheduled else
+                 "Contrôle approfondi automatique : en attente" if auto_waiting else
+                 "Contrôle approfondi programmé" if withdraw else
+                 "Accord de contrôle approfondi retiré" if auto_state == "revoked" else "")
+        self.control_status.setText(short)
+        self.control_footer.setVisible(bool(short))
         # Une mission que sa précédente retient démarre seule : « Reprendre » ne lui est pas proposé.
         shown = {"manual": bool(planned), "resume": needs_user or state == "queued" and current["kind"] != "file", "commands": needs_user,
                  "force": state == "attention",

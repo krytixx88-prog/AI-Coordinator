@@ -172,3 +172,43 @@ def test_gui_confirmation_persists_only_the_chosen_auto_control_scope(case, scop
     else:
         assert grant["scope"] == scope and grant["origine"] == framing_id and grant["projet"] == run["project_id"]
         assert grant["state"] == "pending"  # no scheduler or real provider is asked in this test
+
+
+@pytest.mark.parametrize("size", [(960, 640), (1240, 800)])
+def test_control_agreement_and_withdrawal_stay_visible_at_top_of_missions(case, size):
+    from PySide6.QtWidgets import QScrollArea
+    from PySide6.QtGui import QAccessible
+
+    service = case.vm.coordination
+    case.envoyer("Clarifier add")
+    case.view.confirmer_btn.click()
+    run = service.runs.runs()[0]
+    case.attendre(lambda: not service.executing(run["id"]))
+    view = case.win.missions_view
+    case.win.navigate_to("missions")
+    view.ouvrir(run["id"])
+    case.attendre(lambda: not view._trust_runner.busy())
+    case.win.resize(*size)
+    view._trust[1]["a_approfondir"] = True
+
+    def visible(widget):
+        return widget.isVisible() and widget.visibleRegion().boundingRect().contains(widget.rect())
+    for state, planned, short in (("pending", None, "en attente"),
+                                 ("planned", 1234567890, "programmé"),
+                                 ("revoked", None, "retiré")):
+        with patch.object(service, "auto_control_state", return_value=state), \
+                patch.object(service, "planned_control", return_value=planned):
+            view._tick()
+            view.findChild(QScrollArea).verticalScrollBar().setValue(0)
+            case.app.processEvents()
+            assert visible(view.buttons["integrate"]) and visible(view.buttons["deepen"])
+            if state == "revoked":
+                assert view.wait_off.isHidden()
+            else:
+                assert visible(view.wait_off) and "Retirer" in view.wait_off.text()
+                accessible = QAccessible.queryAccessibleInterface(view.wait_off)
+                assert accessible.text(QAccessible.Text.Name) == view.wait_off.text()
+            assert short in view.control_status.text() and visible(view.control_status)
+    with patch.object(service.runs, "runs", return_value=[]):
+        view.recharger()
+        assert view.control_footer.isHidden()
