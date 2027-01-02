@@ -2113,3 +2113,85 @@ et références exactes obtenus ; notes vides et références étrangères
 restent refusées. Contrôle indépendant favorable. Aucun appel de modèle
 pour ce lot. Une tentative réelle distincte sur la révision corrigée
 est justifiée par ce défaut de consigne, sans garantir le résultat.
+
+## Dernier cadrage réel rapport et limite des modèles locaux — 2 janvier 2027, 05 h 19
+
+Tentative distincte `90243c44-d968-4db0-9a40-17b44f1c9e8b` sur
+`8214db5349e2e04769c4c947f29260762fb4d989` : 72,19 s, cinq appels
+(ledger 35–39), niveau 2 strict gratuit. Qwen2.5-coder:7b : trois notes
+rejetées (62 tokens de sortie chacune) et un inventaire accepté (66).
+Relais réel Qwen3.5:9b : premier lot rejeté, 18,84 s, 226 tokens de sortie.
+4 rejets, 0 € mesuré et aucune part inconnue, aucun abonnement appelé.
+La consigne corrigée a réellement été appliquée : 11 357 / 12 523 /
+10 966 caractères pour trois prompts (-143 chacun), relais 11 357 au
+lieu de 11 375 (-18). Les références exactes à la révision restent non
+analysées : inventaire et informations IA seulement, plan/lots/étapes
+vides, arrêt avant confirmation. Ni lancement, ni modification du
+produit rapport, ni intégration.
+
+Bilan des trois cadrages rapport : 14 appels, 11 rejetés, 206,37 s,
+0 € rapporté. La sélection et le relais fonctionnent, la compétence
+sémantique nécessaire n'est pas établie. Pas de nouvelle tentative
+identique, de réduction du niveau ni de promotion artificielle des
+observations gratuites : le score de lecture courant ne constitue pas
+une preuve indépendante de compétence du modèle pour ce cadrage.
+Le défaut d'affichage du montant sous-centime reste ouvert. Reprendre
+avec un modèle de niveau 2 réellement autorisé et capable, sans frais
+supplémentaires ; priorité au contrôle avancé indépendant du candidat
+`b680805a`, avec consentement MXC et coût actuel vérifiés.
+
+## Jalon global final Win11 natif — 2 janvier 2027, 06 h 00
+
+Révision exacte `8214db5349e2e04769c4c947f29260762fb4d989`,
+`developpement`, dépôt propre avant/après. Windows 11, Python 3.12.10,
+pytest 9.2.0, Qt offscreen. Commande `python -m pytest -q
+--import-mode=importlib --junitxml <rapport local> tests executor/tests
+qualification` (natif séquentiel, pas tout en enceinte). Départ
+05:18:56.159, fin 06:00:05.212, 2469,054 s total, pytest 2467,71 s.
+**Code 0 : 3 390 réussites, 0 échec/erreur, 4 exclusions, 1 avertissement
+xunit2/record_property inchangé et 9 sous-tests réussis**. 3 394 cas
+XML distincts, 3 403 avec sous-tests. Rapport local
+`.local/recette-globale-8214db5349e2e04769c4c947f29260762fb4d989/`,
+JUnit SHA256 `915c9d6da44ab948c1d9e6b95817518f366f22523f8b6add18e0af299d34e943`.
+
+Comparaison individuelle avec `ca0b7c8` : 3 309 IDs communs, **aucun
+verdict modifié** ; seul l'ancien test
+`test_personal_complement_preserves_real_command_and_named_proofs`
+est désormais paramétré en deux cas verts (False conserve le cas
+original, True couvre stepwise). 85 nouveaux IDs tous verts : 41
+check_scope, 16 free_review_choice, 22 local_semantic_relay, 6
+named_chunk_prompt, soit +84 nets sans suppression du cas initial.
+Quatre exclusions Windows exactement identiques (trois tests de liens
+documentaires/rotation et un test de liens exécutables/ancêtres),
+jonctions contrôlées par les tests correspondants. Aucune nouvelle
+exception. Cette suite prouve la stabilité technique native, pas les
+preuves individuelles encore non vérifiées sous enceinte ni G5.
+
+## Portable final exact 8214db5 — 2 janvier 2027, 06 h 04
+
+Archive Git de la même révision, SHA256
+`3d2b9803a965a20ec7cc0d5f9b1826969e96a76eaba7884ff4380d03ac87b375`,
+PyInstaller 6.22.3, fabrication 44,928 s ; 251 fichiers, 123 204 564
+octets. EXE SHA256
+`38d5a073ab7c28f231e297ad3ba8b18449fb20c6bf46cba10caa2dbf54d9554c`,
+pont `b4db995b4d1fb9f353828c3a55144d3060c8a0750d6f37156c8a7a335317bf7e`,
+MXC `99d697f3a29b16432ed6e53b339302acb554cf7750526a9815416e4311bc1bb5`.
+
+Windows 11 build 26300 : fenêtre native cachée vérifiée, PID exact,
+tableau de bord 3,094 s, fermeture WM_CLOSE 0,096 s, code 0. Journal
+démarrage/page/arrêt uniquement ; trois bases SQLite intégrité OK,
+0 run/mission/cadrage, projet et brouillon fictifs intacts, cinq IA
+désactivées, MXC inactif, aucune vérification ni enceinte. Preuves
+locales `.local/preuve-portable-8214db5/` (ignorées Git) :
+`build-report.json` SHA256
+`13e0af904b7e6d67d5d9919e8610a521e45a3576b24cef05696f6efb7f117b07`,
+`smoke-report.json`
+`caca20074823d833470261d35df1ebafb159cd93ece5aac84d23c541f55985dd`,
+`db-report.json`
+`0e58c19eb8a61cec278fda2df552f7db0c3a47c8d56cbc2d74c1b701b1732e57`,
+`journal.jsonl`
+`6df07760bc9f1b9cb74586207a4ae91de960c85dbdb8bf8f6c2d52019b765916`.
+Archive/temp/EXE supprimés après contrôle d'identité ; pas
+d'installation, pas d'appel Ollama/MXC/IA ni CUA, pas de profil réel
+modifié. Transport Ollama/MXC empaqueté encore non éprouvé. Pas de
+qualification opérationnelle complète ni promotion de main.
