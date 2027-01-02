@@ -155,17 +155,21 @@ def auto_bureau(world, tmp_path):
     from test_orchestrator import TEST, good, sh
     dev = Scripted("dev", build=good)
     other, late = Scripted("other"), Scripted("late")
+    other.reads_quota = late.reads_quota = True  # this fake provider reads a live plan, unlike Claude's historical limits
     other.state = late.state = AgentStatus("unavailable", "attend")
     service = CoordinationService(world.store, tmp_path / "auto-data", [dev, other, late], tmp_path / "auto-cat.db")
     service.pool.set_enabled("dev", True)
     service.pool.set_enabled("other", True)
     service.pool.set_enabled("late", False)
-    def create(opt_in=True):
+    def create(opt_in=True, followups=False):
         payload = {f: [] for f in world.store.FRAMING_FIELDS}
         payload.update(objective="Clarifier add", acceptance=["add fonctionne"], lots=["Lot A"])
+        if followups:
+            payload["method"] = ["route | ajouter | - | Reste à faire : Documenter add"]
         framing = world.store.add_framing(world.project, "Réparer add", payload)
         before = sh(world.root, "rev-parse", "HEAD")
-        run_id = service.confirm(framing, world.project, str(world.root), subprocess.list2cmdline(TEST), controle_auto=opt_in)
+        run_id = service.confirm(framing, world.project, str(world.root), subprocess.list2cmdline(TEST),
+                                 controle_auto=opt_in, enchainer=followups)
         service._active[run_id][0].join(60)
         assert not service.executing(run_id)
         run = service.runs.run(run_id)
@@ -260,3 +264,148 @@ def test_auto_rechecks_cost_between_scan_and_provider_call(auto_bureau, monkeypa
     assert refreshed and other.calls == late.calls == []
     assert service.runs.run(run_id)["review"] == old
     assert service.auto_control_state(service.runs.run(run_id)) == "failed"
+
+
+@pytest.mark.parametrize("changed", ["integrated", "locked", "spent"])
+def test_auto_rechecks_result_gate_at_claim_after_scan(auto_bureau, monkeypatch, changed):
+    from agents import AgentStatus
+    service, _, other, _, create = auto_bureau
+    run_id, _ = create()
+    other.state = AgentStatus("ready", "ok", paid_credits=False)
+    service.pool._cache.clear()
+    ticket = service.control_due()
+    assert ticket
+    if changed == "integrated":
+        monkeypatch.setattr(service.engine, "integrated", lambda _: "integrated after scan")
+    elif changed == "locked":
+        monkeypatch.setattr(service.engine, "reserves", lambda _: ([], ["new lock"]))
+    else:
+        service.runs.update_run(run_id, spent=1.0)
+    with pytest.raises(ValueError):
+        service.run_control(run_id, scheduled=ticket)
+    assert other.calls == [] and service.planned_control(run_id) is None
+    assert service.auto_control_state(service.runs.run(run_id)) == ("skipped" if changed == "integrated" else "blocked")
+    assert service.control_due() is None
+
+
+def test_withdrawal_after_completed_review_preserves_proof_but_prevents_successor_auto_grant(auto_bureau, world):
+    from agents import AgentStatus
+    from test_orchestrator import TEST
+    import subprocess
+    service, _, other, _, create = auto_bureau
+    run_id, _ = create(followups=True)
+    other.state = AgentStatus("ready", "ok", paid_credits=False)
+    service.pool._cache.clear()
+    ticket = service.control_due()
+    assert ticket and service.run_control(run_id, scheduled=ticket)
+    reviewed = service.runs.run(run_id)
+    assert service.auto_control_state(reviewed) == "completed" and service.advanced_review(run_id)
+    # The control completed while the withdrawal dialog was open: the same SHA/state is still displayed.
+    service.plan_control(run_id, None)
+    withdrawn = service.runs.run(run_id)
+    assert withdrawn["review"] == reviewed["review"] and service.advanced_review(run_id)
+    assert service.auto_control_state(withdrawn) == "completed" and withdrawn["tools"]["controle_auto"]["retire"] is True
+    objective = withdrawn["tools"]["objectif"]
+    payload = {f: [] for f in world.store.FRAMING_FIELDS}
+    payload.update(objective="Documenter add", acceptance=["add fonctionne"], lots=["Documenter add"])
+    framing = world.store.add_framing(world.project, service._demande_suite(objective), payload)
+    successor = service.confirm(framing, world.project, str(world.root), subprocess.list2cmdline(TEST), accord=objective["accord"])
+    assert "controle_auto" not in service.runs.run(successor)["tools"]
+
+
+def test_historical_claude_limits_are_not_a_fresh_no_overage_proof():
+    from agents import ClaudeAgent
+    from orchestrator import Orchestrator
+    import time
+    agent = object.__new__(ClaudeAgent)  # parse historical data only; never authenticate or call a model
+    agent.model, agent.effort = "opus", "high"
+    now = time.time()
+    old = {"status": "allowed", "overageStatus": "rejected", "lu_a": now - 30 * 86400,
+           "resetsAt": now - 25 * 86400,
+           "unifiedWindows": {"five_hour": {"resetsAt": now - 29 * 86400, "utilization": .9}}}
+    status = agent.read_limits(old, now=now)
+    assert status.ready and status.paid_credits is False
+    assert not Orchestrator._no_extra_review_cost(agent, status)
+
+
+def test_explicit_manual_review_can_replace_auto_plan_without_treating_stale_subscription_as_free(auto_bureau):
+    from agents import AgentStatus
+    service, _, other, _, create = auto_bureau
+    run_id, _ = create()
+    other.state = AgentStatus("ready", "ok", paid_credits=False)
+    service.pool._cache.clear()
+    assert service.control_due()
+    other.reads_quota = False  # provider has only historical subscription status now
+    assert service.run_control(run_id, expected_head=service.runs.run(run_id)["head_sha"])
+    assert other.calls == ["review"] and service.auto_control_state(service.runs.run(run_id)) == "revoked"
+    assert service.advanced_review(run_id)
+
+
+def test_auto_rechecks_live_subscription_immediately_before_call(auto_bureau, monkeypatch):
+    from agents import AgentStatus
+    service, _, other, _, create = auto_bureau
+    run_id, _ = create()
+    other.state = AgentStatus("ready", "ok", paid_credits=False)
+    service.pool._cache.clear()
+    ticket = service.control_due()
+    assert ticket
+    status = service.pool.status
+    refreshes = []
+    def change(agent_id, *, refresh=False):
+        if agent_id == "other" and refresh:
+            refreshes.append(True)
+            if len(refreshes) >= 2:
+                other.state = AgentStatus("ready", "supplément activé après sélection", paid_credits=True)
+        return status(agent_id, refresh=refresh)
+    monkeypatch.setattr(service.pool, "status", change)
+    with pytest.raises(ValueError):
+        service.run_control(run_id, scheduled=ticket)
+    assert len(refreshes) >= 2 and other.calls == []
+    assert service.auto_control_state(service.runs.run(run_id)) == "failed"
+
+
+def test_auto_successful_but_unproved_review_does_not_report_approval_or_retry(auto_bureau, monkeypatch):
+    from agents import AgentStatus
+    service, _, other, _, create = auto_bureau
+    run_id, _ = create()
+    other.state = AgentStatus("ready", "ok", paid_credits=False)
+    service.pool._cache.clear()
+    ticket = service.control_due()
+    assert ticket
+    before = service.runs.run(run_id)["review"]
+    def unproved(run_id, control, *, guard):
+        guard(service.runs.run(run_id))
+        return True  # no fault found, but no new strict proof exists
+    monkeypatch.setattr(service.engine, "deepen", unproved)
+    with pytest.raises(ValueError, match="non concluant"):
+        service.run_control(run_id, scheduled=ticket)
+    run = service.runs.run(run_id)
+    assert run["review"] == before and not service.advanced_review(run_id)
+    assert service.auto_control_state(run) == "failed" and service.control_due() is None
+
+
+def test_auto_missing_persisted_ticket_fails_closed_instead_of_rearming(auto_bureau):
+    from agents import AgentStatus
+    service, _, other, _, create = auto_bureau
+    run_id, _ = create()
+    other.state = AgentStatus("ready", "ok", paid_credits=False)
+    service.pool._cache.clear()
+    assert service.control_due()
+    service._save(service._CONTROL_FILE, run_id, None)
+    assert service.control_due() is None and service.auto_control_state(service.runs.run(run_id)) == "failed"
+    assert service.control_due() is None and other.calls == []
+
+
+def test_withdrawal_after_skipped_control_keeps_history_and_marks_agreement_retired(scheduled):
+    desk, run, calls = scheduled
+    original = {"id": "g", "origine": "f", "projet": "p", "scope": "objective", "agents": ["a"], "state": "skipped"}
+    run["tools"] = {"controle_auto": original}
+    def update(_, *, outils):
+        run["tools"] = outils(run["tools"])
+    desk.runs.update_run = update
+    desk.plan_control("m", None)
+    assert run["tools"]["controle_auto"] == {**original, "retire": True}
+    assert desk.auto_control_state(run) == "skipped"
+    assert len(calls) == 1 and calls[0][0] == "event"
+    desk.plan_control("m", None)
+    assert len(calls) == 1  # idempotent and historical proof retained

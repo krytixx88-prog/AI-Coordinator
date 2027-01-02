@@ -3496,7 +3496,7 @@ class Orchestrator:
                         sent = _prepare_local_prompt_for_model(ready, mode, cwd, _local_write_prompt(concise, create_path=create_path), effective_schema, source_context=source_context)
                 if allowed_reviewers is not None and (ready.id not in allowed_reviewers
                         or not self.pool.settings()['enabled'].get(ready.id)
-                        or not self._no_extra_review_cost(ready, self.pool.status(ready.id))):
+                        or not self._no_extra_review_cost(ready, self.pool.status(ready.id, refresh=ready.subscription is True))):
                     raise AgentError('unavailable', 'Contrôle automatique : autorisation ou absence de supplément non établie.')
                 result = appel_autorise(ready.watched(watch), voeu, sent, cwd=cwd, mode=mode, schema=effective_schema, cancel=control.event, **limited)
                 self.runs.add_spent(run_id, agent.label, result.cost, step['id'])
@@ -6482,11 +6482,16 @@ class Orchestrator:
                                  reserves=self._reserves(run), tip=tip, idle=max(0.0, elapsed(run) - known))
 
     @staticmethod
-    def _no_extra_review_cost(agent, status):
-        # A subscription alone does not establish that overage is disabled.
+    def _review_no_overage(agent, status):
+        # A subscription's historical limits are not a current no-overage proof.
+        # reads_quota is the existing adapter contract for a live plan read, without model inference.
         subscription = getattr(agent, 'subscription', None)
-        return bool(status.ready and (subscription is False or
-                    subscription is True and status.paid_credits is False))
+        return bool(subscription is False or (subscription is True
+                    and getattr(agent, 'reads_quota', False) is True and status.paid_credits is False))
+
+    @staticmethod
+    def _no_extra_review_cost(agent, status):
+        return bool(status.ready and Orchestrator._review_no_overage(agent, status))
 
     def _review_candidates(self, run_id, allowed=None):
         builders = self._builders(run_id)
@@ -6505,7 +6510,7 @@ class Orchestrator:
             return [], 'Aucune IA avancée autorisée ne peut relire sans supplément établi.'
         return ready, '' if ready else (
             'Aucune autre IA autorisée n\'est disponible pour un contrôle indépendant. '
-            + (why or 'Vous pouvez en autoriser une dans Agents IA.') + ' Rien n\'a été lancé ni dépensé.')
+            + (why or 'Vous pouvez en autoriser une dans Agents IA.') + ' Rien n’a été lancé ni dépensé.')
 
     def next_independent(self, run_id, *, allowed=None):
         """First competent stranger with a known quota return; no unknown overage for automatic controls."""
@@ -6513,8 +6518,7 @@ class Orchestrator:
         for agent in self._review_candidates(run_id, allowed):
             status = self.pool.status(agent.id)
             if (status.state == 'quota' and status.reset_at and
-                    (allowed is None or getattr(agent, 'subscription', None) is False
-                     or getattr(agent, 'subscription', None) is True and status.paid_credits is False)):
+                    (allowed is None or self._review_no_overage(agent, status))):
                 back.append((agent, status.reset_at))
         return min(back, key=lambda pair: pair[1], default=None)
 

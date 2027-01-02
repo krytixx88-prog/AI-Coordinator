@@ -544,6 +544,7 @@ def test_controle_auto_optin_suit_exactement_les_missions_annoncees(objectif):
     from agents import AgentStatus
     chef, reviewer = Chef(), _relecteur()
     chef.review = _bon
+    reviewer.reads_quota = True  # the fake provider attests live quota without inference
     reviewer.state = AgentStatus("unavailable", "en attente")
     service = objectif(chef, reviewer)
     root, project = str(service.racine), service.projet

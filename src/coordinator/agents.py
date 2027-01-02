@@ -1348,8 +1348,14 @@ class CodexAgent(Agent):
                 or limits.get('rateLimitReachedType')):
             return AgentStatus('quota', 'Forfait épuisé.' + until, quota, reset)
         credits = limits.get('credits')
-        paid = (None if not isinstance(credits, dict)
-                else bool(credits.get('hasCredits') or credits.get('unlimited')))
+        # Missing or malformed billing flags are not proof that no credits exist.
+        paid = None
+        if isinstance(credits, dict):
+            flags = (credits.get('hasCredits'), credits.get('unlimited'))
+            if any(flag is True for flag in flags):
+                paid = True
+            elif all(flag is False for flag in flags):
+                paid = False
         if paid is not False and used >= cls.CREDIT_MARGIN:
             return AgentStatus('quota', 'Suspendu avant des crédits payants.' + until, quota, reset)
         return AgentStatus('ready', 'Connecté avec ChatGPT.', quota, reset, paid, used=used / 100)

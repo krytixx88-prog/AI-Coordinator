@@ -60,6 +60,23 @@ def test_codex_quota_and_paid_credits():
     assert read(unknown).state == 'quota'
 
 
+@pytest.mark.parametrize("credits, expected", [
+    ({}, None), ({"hasCredits": False}, None), ({"unlimited": False}, None),
+    ({"hasCredits": 0, "unlimited": False}, None), ({"hasCredits": "false", "unlimited": False}, None),
+    ({"hasCredits": None, "unlimited": False}, None), ([], None),
+    ({"hasCredits": True}, True), ({"unlimited": True}, True),
+    ({"hasCredits": True, "unlimited": "unknown"}, True),
+    ({"hasCredits": False, "unlimited": False}, False),
+])
+def test_codex_billing_flags_need_explicit_booleans_for_no_credits(credits, expected):
+    answer = limits(40)
+    answer["rateLimits"]["credits"] = credits
+    status = CodexAgent.read_limits(answer)
+    assert status.ready and status.paid_credits is expected
+    answer["rateLimits"]["secondary"]["usedPercent"] = 95
+    assert CodexAgent.read_limits(answer).ready is (expected is False)
+
+
 def test_children_never_receive_billing_keys(monkeypatch):
     for name in ('ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'CODEX_API_KEY', 'GITHUB_TOKEN',
                  'CLAUDE_CODE_SESSION_ID', 'ANTHROPIC_BASE_URL', 'GITHUB_TEST_TOKEN'):
