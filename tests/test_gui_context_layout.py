@@ -56,7 +56,9 @@ def test_structure_full_summary_and_long_detail_reachable(gui, width, height):
     assert v.analysis.height() >= v.analysis.heightForWidth(v.analysis.width())
     assert v.tree.height() >= 260 and v.detail.height() >= 260
     capture(gui, f"A9-structure-synthese-{width}x{height}")
-    v.page_scroll.verticalScrollBar().setValue(v.page_scroll.verticalScrollBar().maximum())
+    # The complete proof summary now follows the tree; reach the tree itself,
+    # not the end of the page, then inspect the same exhaustive proof.
+    v.page_scroll.verticalScrollBar().setValue(v.content.mapTo(v.page_scroll.widget(), QPoint()).y())
     gui.app.processEvents()
     v.tree.setCurrentItem(v.tree.topLevelItem(0))
     gui.app.processEvents()

@@ -68,6 +68,14 @@ def hairline() -> QFrame:
     return line
 
 
+def compact_objective(text: str, limit: int = 100) -> str:
+    """Keep the meaningful text after a colon; full text stays in the tooltip/details."""
+    text = " ".join(sans_balises(text).split())
+    if len(text) <= limit:
+        return text
+    return (text[:limit].rsplit(" ", 1)[0] or text[:limit]).rstrip(" ,;.") + "…"
+
+
 def manques_texte(tree: dict) -> str:
     """Pourquoi le pourcentage du projet n'est pas montré, dit de la même façon dans Structure et dans Projet ; vide s'il l'est.
     Une couverture non mesurée n'est jamais présentée comme complète."""
@@ -196,7 +204,7 @@ class DashboardView(QWidget):
         column.setMaximumWidth(1120)
         col = QVBoxLayout(column)
         col.setContentsMargins(0, 0, 0, 0)
-        col.setSpacing(16)
+        col.setSpacing(12)
         frame.addWidget(column, 100)
         frame.addStretch(1)
         zone.setWidget(canvas)
@@ -269,7 +277,7 @@ class DashboardView(QWidget):
         self.body = QWidget()
         body = QVBoxLayout(self.body)
         body.setContentsMargins(0, 0, 0, 0)
-        body.setSpacing(16)
+        body.setSpacing(12)
         col.addWidget(self.body)
         col.addStretch(1)
 
@@ -292,7 +300,13 @@ class DashboardView(QWidget):
         self.next_label = label("", "cardTitle")
         self.next_btn = link()
         self.next_btn.clicked.connect(lambda: self._next())
-        point.addWidget(self.next_label, 1)
+        point_text = QVBoxLayout()
+        point_text.setSpacing(3)
+        point_text.addWidget(self.next_label)
+        self.point_context = label("", "muted")
+        self.point_context.hide()
+        point_text.addWidget(self.point_context)
+        point.addLayout(point_text, 1)
         point.addWidget(self.next_btn, 0, Qt.AlignmentFlag.AlignTop)
         body.addWidget(self.point)
 
@@ -303,7 +317,7 @@ class DashboardView(QWidget):
         self.intent_card = QFrame()
         self.intent_card.setObjectName("Card")
         card = QVBoxLayout(self.intent_card)
-        card.setContentsMargins(16, 16, 16, 16)
+        card.setContentsMargins(12, 12, 12, 12)
         card.setSpacing(8)
         card.addWidget(label("Quel résultat souhaitez-vous obtenir ?", "sectionTitle"))
         self.intent_frame = QFrame()
@@ -402,8 +416,8 @@ class DashboardView(QWidget):
         self.pilotage_box = QFrame()
         self.pilotage_box.setObjectName("Card")
         self._pilotage = QVBoxLayout(self.pilotage_box)
-        self._pilotage.setContentsMargins(12, 12, 12, 12)
-        self._pilotage.setSpacing(8)
+        self._pilotage.setContentsMargins(12, 8, 12, 8)
+        self._pilotage.setSpacing(5)
         pilot_title = QHBoxLayout()
         pilot_title.addWidget(label("Où en est le projet", "sectionTitle"), 1)
         self._pilotage.addLayout(pilot_title)
@@ -433,10 +447,27 @@ class DashboardView(QWidget):
         for widget in (self.progress_box, self.mission_box):
             body.removeWidget(widget)
             self._details_layout.addWidget(widget, 1)
-        for widget in (self.blockers_row, self.point, self.mission_summary_row):
+        for widget in (self.blockers_row, self.point):
             body.removeWidget(widget)
-            self._pilotage.addWidget(widget)
-        self._pilotage.addWidget(self.pilotage_details)
+        self._pilotage.addWidget(self.point)
+        # A concurrent intervention must not bury the project's own objective.
+        self.roadmap_line = QWidget()
+        route = QHBoxLayout(self.roadmap_line)
+        route.setContentsMargins(0, 0, 0, 0)
+        route.setSpacing(8)
+        self.roadmap_label = label("", "subtitle")
+        self.roadmap_btn = link("Voir la structure")
+        self.roadmap_btn.clicked.connect(self.next_step_requested.emit)
+        route.addWidget(self.roadmap_label, 1)
+        route.addWidget(self.roadmap_btn, 0, Qt.AlignmentFlag.AlignTop)
+        self._pilotage.addWidget(self.roadmap_line)
+        self.roadmap_line.hide()
+        self._pilotage.addWidget(self.blockers_row)
+        self.pilotage_more = DisclosureRow("Avancement et missions", show_top_hairline=False)
+        self.pilotage_more.meta_label.setWordWrap(True)
+        self.pilotage_more.body_layout.addWidget(self.pilotage_details)
+        self.pilotage_more.body_layout.addWidget(self.mission_summary_row)
+        self._pilotage.addWidget(self.pilotage_more)
         # La santé : un repère par domaine, puis les mesures et l'analyse qui les justifient.
         self.health_box = QFrame()
         self.health_box.setObjectName("Card")
@@ -463,13 +494,12 @@ class DashboardView(QWidget):
         body.insertWidget(1, self.pilotage_box)
         body.addWidget(self.health_box)
         self._body, self._order = body, ()
-        self._pilotage_order = ()
 
     # Ce qui compte d'abord, selon la situation réelle ; les mêmes blocs, jamais de nouveaux.
     ORDERS = {
-        "mission": ("request_card", "intent_card", "pilotage_box", "actions_box", "health_box", "about_row", "base_row"),
+        "mission": ("request_card", "pilotage_box", "intent_card", "actions_box", "health_box", "about_row", "base_row"),
         "nouveau": ("request_card", "intent_card", "pilotage_box", "health_box", "actions_box", "base_row", "about_row"),
-        "calme": ("request_card", "intent_card", "pilotage_box", "health_box", "actions_box", "about_row", "base_row"),
+        "calme": ("request_card", "pilotage_box", "intent_card", "health_box", "actions_box", "about_row", "base_row"),
         "operation": ("request_card", "health_box", "intent_card", "actions_box", "pilotage_box", "about_row", "base_row")}
 
     def _arrange(self, situation: str) -> None:
@@ -480,14 +510,6 @@ class DashboardView(QWidget):
                 widget = getattr(self, name)
                 self._body.removeWidget(widget)
                 self._body.insertWidget(index, widget)
-        # Interventions et mission active d'abord. En période calme, l'avancement est la référence.
-        inner = ("point", "blockers_row", "pilotage_details", "mission_summary_row")
-        if inner != self._pilotage_order:
-            for index, name in enumerate(inner, 1):
-                widget = getattr(self, name)
-                self._pilotage.removeWidget(widget)
-                self._pilotage.insertWidget(index, widget)
-            self._pilotage_order = inner
         first = self.mission_box if situation == "mission" else self.progress_box
         if self._details_layout.itemAt(0).widget() is not first:
             self._details_layout.removeWidget(first)
@@ -596,6 +618,7 @@ class DashboardView(QWidget):
                 self.keep_draft()
             self._project_id = project.project_id
             self.politique.oublier()
+            self.pilotage_more.set_expanded(False)
             self.set_draft(home.saved_intent_draft)
             self._lire_politique()
         self.intent_card.setVisible(home.scoping_available and self._lifecycle_state == "active")
@@ -629,6 +652,9 @@ class DashboardView(QWidget):
             self.progress_box.value.setText("Inconnu")
             self.progress_box.show()
             self.point.hide()
+            self.point_context.hide()
+            self.roadmap_line.hide()
+            self.pilotage_more.set_title("Avancement et missions", meta="Inconnu")
             self.mission_box.hide()
             self.mission_summary.setText("Missions : état non disponible.")
             self.quality_summary.setText("Vérifications : état non disponible.")
@@ -656,6 +682,8 @@ class DashboardView(QWidget):
                                or ("Objectif pas encore repris des documents du projet." if tree["found"] else
                                    "Objectif non défini : il s'établit avec les fondations du projet."))
         self.next_label.show()
+        self.point_context.hide()
+        self.roadmap_line.hide()
         av, base = tree["avancement"], data["base"]
         if data.get("partial"):
             self.about_row.hide()
@@ -790,6 +818,19 @@ class DashboardView(QWidget):
                         else "Aucune étape n'est définie.", "Voir la structure",
                         lambda: self.navigate_requested.emit("structure"))
 
+        if (run is not None or tree["waiting"]) and getattr(self, "_lifecycle_state", "active") == "active":
+            preview = tree.get("roadmap_preview") or []
+            if documented and preview and (not tree.get("next_id") or tree.get("next_state") == "À actualiser"):
+                self.roadmap_label.setText("Priorité documentée (à confirmer) : " + compact_objective(preview[0]["text"]))
+                self.roadmap_label.setToolTip(repere_texte(preview[0]))
+                self.roadmap_line.show()
+            elif tree.get("next"):
+                self.roadmap_label.setText("Prochaine étape du référentiel : " + compact_objective(tree["next"])
+                                          + (" · " + tree["next_state"] if tree.get("next_state") else ""))
+                self.roadmap_label.setToolTip(sans_balises(tree["next"]))
+                self.roadmap_line.show()
+        self.pilotage_more.set_title("Avancement et missions", meta=self.progress_box.value.text())
+
         if getattr(self, "_lifecycle_state", "active") == "completed" and not active:
             self._point("Projet déclaré terminé. Les acquis et réserves précédents restent consultables.",
                         "Archiver ou rouvrir", lambda: self.navigate_requested.emit("projects"))
@@ -826,6 +867,9 @@ class DashboardView(QWidget):
                                         "Mission bloquée." if obstacle else
                                         "Livraison à examiner pour intégration." if pending else
                                         "Présence dans le projet à vérifier.")
+                self.point_context.setText(compact_objective(title(run), 90))
+                self.point_context.setToolTip(sans_balises(title(run)))
+                self.point_context.show()
                 cadre, etat_detail = "Mission concernée", ""
             self.mission_box.show_state(
                 cadre, valeur,
@@ -920,6 +964,7 @@ class DashboardView(QWidget):
         if request["project_id"] == actif and not request["error"] and not self._point_is_priority:
             # Ne pas suggérer une autre étape pendant le cadrage, mais préserver une intervention indépendante.
             self.next_label.hide()
+            self.point_context.hide()
             self.next_btn.hide()
         if request["error"]:
             self.request_box.show_state("Demande non aboutie", None, f"{subject}. {request['error']}",

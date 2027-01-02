@@ -29,7 +29,7 @@ from ..widgets.icons import icon, pixmap
 from ..workers import TaskWorker
 from .dashboard_view import label, link, manques_texte, travail_texte, repere_texte
 from .scoping_view import sans_balises
-from workspace import documentary_roadmap
+from workspace import DOC_STATE, documentary_roadmap
 
 # Chaque état garde son libellé ; sa teinte et son icône viennent de la règle commune du thème (D66) :
 # le même sens, la même icône, sur tous les écrans. Un ton inconnu reste neutre.
@@ -147,7 +147,7 @@ class ReferenceTree(QTreeWidget):
         font.setPixelSize(14 if depth == 0 else 13)
         painter.setFont(font)
         # Un objectif dit sur quoi porte sa barre : ses sous-étapes prouvées sur ses sous-étapes (method.perimetre).
-        shown = "Source" if source_documentaire(node) else node["state"] + (
+        shown = "Source" if source_documentaire(node) else "À confirmer" if node["state"] == DOC_STATE else node["state"] + (
             f" · {node.get('perimetre') or self.resume(node)}" if depth and node["children"] else "")
         state_width = painter.fontMetrics().horizontalAdvance(shown) + 2
         limit = max(0, int((rect.right() - left - 12) * .55))
@@ -441,14 +441,18 @@ class StructureView(QWidget):
         self.next_btn.clicked.connect(self.voir_prochaine)
         next_layout.addWidget(self.next_label, 1)
         next_layout.addWidget(self.next_btn)
-        card.addWidget(self.next_row)
         self.coverage_short = label("", "subtitle")
-        card.addWidget(self.coverage_short)
+        couverture = QHBoxLayout()
+        couverture.setSpacing(8)
+        couverture.addWidget(self.coverage_short, 1)
+        self.summary_more_btn = link("Priorité et preuves ↓")
+        self.summary_more_btn.clicked.connect(self._voir_resume)
+        couverture.addWidget(self.summary_more_btn)
+        card.addLayout(couverture)
         self.roadmap_preview = DisclosureRow("Repères trouvés dans vos documents, à confirmer")
         self.roadmap_preview_text = label("", "subtitle")
         self.roadmap_preview.body_layout.addWidget(self.roadmap_preview_text)
         self.roadmap_preview.hide()
-        card.addWidget(self.roadmap_preview)
         self.analysis = label("", "muted")
         self.proof_details.body_layout.addWidget(self.analysis)
         self.ecarts = DisclosureRow("Écarts du référentiel")
@@ -460,7 +464,6 @@ class StructureView(QWidget):
         self.analyses = DisclosureRow("Constats récents d’analyse")
         self.analyses.hide()
         self.proof_details.body_layout.addWidget(self.analyses)
-        card.addWidget(self.proof_details)
         layout.addWidget(self.summary)
 
         # Référentiel absent ou proposition en attente : dit, avec l'action utile
@@ -527,15 +530,27 @@ class StructureView(QWidget):
         self.tree.currentItemChanged.connect(lambda current, _old: self._show(current))
         self.tree.itemExpanded.connect(lambda _item: self._expand_text())
         self.tree.itemCollapsed.connect(lambda _item: self._expand_text())
-        columns.addWidget(self.tree, 5)
+        columns.addWidget(self.tree, 6)
         self.detail = QScrollArea()
         self.detail.setWidgetResizable(True)
         self.detail.setFrameShape(QFrame.Shape.NoFrame)
         self.detail.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.detail.setMinimumWidth(288)
+        self.detail.setMinimumWidth(240)
         columns.addWidget(self.detail, 3)
         content.addLayout(columns, 1)
         layout.addWidget(self.content, 1)
+        # The complete introduction is still available, but no longer takes
+        # the first viewport away from the actual hierarchy.
+        self.summary_details = QFrame()
+        self.summary_details.setObjectName("Card")
+        info = QVBoxLayout(self.summary_details)
+        info.setContentsMargins(12, 12, 12, 12)
+        info.setSpacing(4)
+        info.addWidget(label("Priorité et preuves du projet", "sectionTitle"))
+        info.addWidget(self.next_row)
+        info.addWidget(self.roadmap_preview)
+        info.addWidget(self.proof_details)
+        layout.addWidget(self.summary_details)
         self._bottom = QWidget()
         layout.addWidget(self._bottom, 1)
 
@@ -567,7 +582,7 @@ class StructureView(QWidget):
         ancienne_couverture = self._couverture
         self._couverture = data.get("couverture", "indisponible") if data else "indisponible"
         self._lire_ecarts = data.get("ecarts_mission") if data else None
-        for widget in (self.content, self.summary):
+        for widget in (self.content, self.summary, self.summary_details):
             widget.setVisible(data is not None)
         self._bottom.setVisible(data is None)
         if data is None:
@@ -883,6 +898,9 @@ class StructureView(QWidget):
                 bouton.clicked.connect(lambda _checked=False, cle=x["cle"], r=retirer: self.lecon_toggled.emit(cle, r))
                 line.addWidget(bouton, 0, Qt.AlignmentFlag.AlignTop)
             body.addWidget(row)
+
+    def _voir_resume(self) -> None:
+        self.page_scroll.verticalScrollBar().setValue(self.summary_details.mapTo(self.page_scroll.widget(), QPoint()).y())
 
     def _voir_couverture(self) -> None:
         self.proof_details.set_expanded(True)

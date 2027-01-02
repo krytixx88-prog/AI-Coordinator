@@ -157,3 +157,22 @@ def test_operation_prefers_diagnostic_and_tri_without_documentation_warning(proj
     projet.pc_diagnostic_requested.connect(lambda: opened.append(True))
     projet.pc_summary_link.click()
     assert opened == [True]
+
+
+def test_first_view_keeps_intervention_and_next_objective_above_request(projet):
+    projet.resize(720, 584)
+    situation(projet, decision=True, proposal=True)
+    zone = projet.findChild(QScrollArea)
+    def seen(widget):
+        top = widget.mapTo(zone.viewport(), QPoint()).y()
+        return widget.isVisible() and 0 <= top and top + widget.height() <= zone.viewport().height()
+    assert seen(projet.point) and seen(projet.roadmap_line)
+    assert "Mission à arbitrer" in projet.point_context.text()
+    assert "travail futur" in projet.roadmap_label.text()
+    assert seen(projet.request_shortcut) and seen(projet.actions_shortcut)
+    assert not projet.pilotage_more.is_expanded()
+    projet.pilotage_more.toggle_btn.click()
+    assert projet.pilotage_more.is_expanded() and projet.mission_box.isVisible()
+    projet.pilotage_more.toggle_btn.click()
+    projet.request_shortcut.click(); QApplication.processEvents()
+    assert seen(projet.intent_input)

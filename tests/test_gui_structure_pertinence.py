@@ -165,3 +165,35 @@ def test_priorites_documentaires_du_projet_visible_sans_creer_mission(gui,width,
         assert gui.prompts==[] and gui.vm.coordination.runs.runs()==[]
     finally:
         fresh.close();fresh.deleteLater()
+
+
+def test_five_documented_axes_in_first_960_view_with_proof_reachable(gui):
+    from PySide6.QtCore import QPoint
+    (gui.root / "ROADMAP.md").write_text(
+        "# Route\n\n| Axe permanent | Situation | Reste |\n|---|---|---|\n"
+        "| G1 Autonomie intelligente | En cours | Prouver |\n"
+        "| G2 Pilotage et performance | En cours | Mesurer |\n"
+        "| G3 Intelligence cumulative | En cours | Vérifier |\n"
+        "| G4 Excellence logicielle | Historique | Qualifier |\n"
+        "| G5 Qualification opérationnelle | 0/2 | Démontrer |\n", encoding="utf-8")
+    gui.sh(gui.root,"add","--","ROADMAP.md");gui.sh(gui.root,"commit","-m","roadmap axes")
+    project=gui.vm.get_active_project()
+    data=gui.vm.coordination.workspace(project.coordination_id,project.root_path)["structure"]
+    gui.win.navigate_to("structure");view=gui.win.structure_view
+    view.update_structure(project,data);gui.win.resize(960,640)
+    for _ in range(8):gui.app.processEvents()
+    view.page_scroll.verticalScrollBar().setValue(0);gui.app.processEvents()
+    axes=[i for i in view._items() if ('Rôle','Axe principal') in view._node(i).get('lines',())]
+    assert len(axes)==5
+    for item in axes:
+        rect=view.tree.visualItemRect(item)
+        top=view.tree.viewport().mapTo(view.page_scroll.viewport(),rect.topLeft()).y()
+        assert rect.isValid() and rect.top()>=0 and rect.bottom()<view.tree.viewport().height()
+        assert top>=0 and top+rect.height()<=view.page_scroll.viewport().height(),item.text(0)
+    assert view.summary_more_btn.isVisible()
+    view.summary_more_btn.click();gui.app.processEvents()
+    pos=view.summary_details.mapTo(view.page_scroll.viewport(),QPoint()).y()
+    assert 0<=pos<view.page_scroll.viewport().height()
+    view.proof_details.set_expanded(True);gui.app.processEvents()
+    assert view.analysis.isVisible() and view.steps.isVisible()
+    assert not gui.prompts and not gui.vm.coordination.runs.runs()
