@@ -5262,6 +5262,172 @@ class Orchestrator:
             facts[f'S{len(facts) + 1}'] = f'Fichier de test existant référencé : {path}\n{source}'
         return facts
 
+    @staticmethod
+    def _explicit_red_green(payload):
+        """Only a criterion expressly requiring a before/after test of the repair."""
+        for criterion in payload.get('acceptance') or ():
+            if (isinstance(criterion, str) and re.search(r'\b(?:avant|origine|départ|before)\b', criterion, re.I)
+                    and re.search(r'\b(?:après|apres|after|corrigé\w*|candidat)\b', criterion, re.I)
+                    and re.search(r'\b(?:tests?|échec|rouge|rejou\w*|failure)\b', criterion, re.I)):
+                return True
+        return False
+
+    def _red_green_changes(self, repo, base, head_):
+        """Strict complete diff shared by replay and first-pass learning."""
+        span = (base, head_)
+        raw = self._git(repo, 'diff', '--name-status', '--no-renames', '-z', *span, '--').rstrip('\0').split('\0')
+        stats = self._git(repo, 'diff', '--numstat', '--no-renames', '-z', *span, '--').rstrip('\0').split('\0')
+        if not raw or len(raw) % 2 or len(raw) != 2 * len(stats) or not 2 <= len(stats) <= 4:
+            return None
+        changes = []
+        for status, path, stat in zip(raw[::2], raw[1::2], stats):
+            parts = stat.split('\t')
+            if (len(parts) != 3 or parts[2] != path or not all(n.isdigit() for n in parts[:2])
+                    or not path or protected(path) or PROTECTION.search(path) or SENSITIVE.search(path)):
+                return None
+            changes.append((status, path, int(parts[0]), int(parts[1])))
+        return changes
+
+    @staticmethod
+    def _replay_tree_entry(repo, sha, path):
+        from check_scope import GitTreeEntry
+        raw = git(repo, 'ls-tree', '-z', sha, '--', path, binary=True)
+        if not raw:
+            return None
+        records = raw.rstrip(b'\0').split(b'\0')
+        if len(records) != 1:
+            raise ValueError('ambiguous tree entry')
+        meta, name = records[0].split(b'\t', 1)
+        if name.decode('utf-8') != path:
+            raise ValueError('tree entry path differs')
+        mode, kind, oid = meta.decode('ascii').split()
+        return GitTreeEntry(mode, oid, kind)
+
+    def _red_green_plan(self, run, payload):
+        """Exactly the green test command and a small tracked product/test diff."""
+        from check_scope import plan_red_green_overlay
+        tests = run.get('tests') or {}
+        if not self._explicit_red_green(payload) or tests.get('commit') != run['head_sha'] or run['base_sha'] == run['head_sha']:
+            return None
+        repo = self._repo(run['id'])
+        span = (run['base_sha'], run['head_sha'])
+        changes = self._red_green_changes(repo, *span)
+        if not changes:
+            return None
+        planned = {name.replace('\\', '/') for step in (run.get('plan') or []) if step.get('changes_files')
+                   for name in (step.get('files') or []) if isinstance(name, str)}
+        if not {path for _, path, _, _ in changes} <= planned:
+            return None  # no extra execution for files outside the approved plan
+        for after in tests.get('results') or ():
+            try:
+                return plan_red_green_overlay(explicit=True, base=span[0], head=span[1], changes=changes,
+                        after_commit=tests['commit'], after=after, fingerprint=_print(after.get('argv') or ()),
+                        tree_entry=lambda sha, path: self._replay_tree_entry(repo, sha, path),
+                        read_blob=lambda oid: git(repo, 'cat-file', 'blob', oid, binary=True))
+            except (ValueError, KeyError, TypeError, OSError):
+                continue
+        return None
+
+    @staticmethod
+    def _red_green_report(run):
+        proof = (run.get('tests') or {}).get('red_green_overlay') or {}
+        if (proof.get('kind') != 'base_with_candidate_tests' or proof.get('head') != run['head_sha']
+                or proof.get('base') != run['base_sha']):
+            return None
+        red, green = proof.get('red') or {}, proof.get('green') or {}
+        return {'nature': 'Rejeu après développement : code de départ avec les tests candidats exacts, pas une exécution avant développement.',
+                'base': proof['base'], 'head': proof['head'], 'tests': [item['path'] for item in proof.get('overlay', ())],
+                'commande': _planned_test_hint({'commands':[proof.get('argv')]}),
+                'rouges': [node for node, state in red.items() if state == 'failed'],
+                'verts_avant': sum(state == 'passed' for state in red.values()),
+                'verts_apres': sum(state == 'passed' for state in green.values())}
+
+    def _replay_changed_tests(self, run, payload, control, watch):
+        """A separate red/green proof in two disposable boxes, never the project or baseline.
+
+        Failure to establish the proof cannot turn into a passing test, weaken a
+        review or justify another retry of the same candidate.
+        """
+        tests = run.get('tests') or {}
+        if tests.get('red_green_attempt') == {'base':run['base_sha'], 'head':run['head_sha']}:
+            return
+        try:
+            plan = self._red_green_plan(run, payload)
+        except (ValueError, RuntimeError, OSError, TypeError):
+            return
+        if plan is None:
+            return
+        from check_scope import (capture_candidate_tests, apply_candidate_tests,
+                                 read_overlay_measure, red_green_overlay_evidence, overlay_git_metadata_guard)
+        attempt = {'base':plan.base, 'head':plan.head}
+        self.runs.event(run['id'], 'Rejeu borné avant/après avec les tests candidats, sur deux copies isolées.')
+        def inspect_copy(copy):
+            sha = self._git(copy, 'rev-parse', 'HEAD').strip()
+            status = self._git(copy, '--no-optional-locks', 'status', '--porcelain=v1', '-z', '--untracked-files=all')
+            return sha, not status
+        def expected_status(copy, red):
+            if outward_links(copy):
+                return False  # never let host Git traverse a new junction outside this copy
+            sha = self._git(copy, 'rev-parse', 'HEAD').strip()
+            status = self._git(copy, '--no-optional-locks', 'status', '--porcelain=v1', '-z', '--untracked-files=all')
+            rows = set(filter(None, status.split('\0')))
+            wanted = {('?? ' if case.before is None else ' M ') + case.path for case in plan.tests} if red else set()
+            return sha == (plan.base if red else plan.head) and rows == wanted
+        def measure(side, material=None):
+            def refused(reason):
+                self.runs.event(run['id'], f'Rejeu {side} non concluant : {reason}.')
+                return material, None
+            revision = plan.base if side == 'red' else plan.head
+            folder = self._checkout(run['id'], revision)
+            with Enclosure(folder, run['root']) as box:
+                if _print(plan.argv, box) != list(plan.fingerprint):
+                    return refused('empreinte différente')
+                if side == 'green':
+                    material = capture_candidate_tests(plan, box, inspect_copy)
+                else:
+                    apply_candidate_tests(plan, material, box, inspect_copy)
+                if not expected_status(box.copy, side == 'red'):
+                    return refused('copie initiale discordante')
+                guard = overlay_git_metadata_guard(box)
+                if guard is None:
+                    return refused('métadonnées Git non attestables')
+                collect = [*plan.argv, '--collect-only']
+                self._require_tool_command(run, collect)
+                collection = self._launch(run, folder, collect, control, watch, limit=90, box=box)
+                collection.update(_stamps({'argv':collect}, revision, box, False))
+                if (collection.get('status') != 'passed' or collection.get('code') != 0
+                        or overlay_git_metadata_guard(box) != guard):
+                    return refused('collecte ou métadonnées modifiées')
+                report = box.own / 'temp' / ('aic-replay-' + uuid4().hex + '.xml')
+                words = [*plan.argv, '--junitxml=' + str(report)]
+                self._require_tool_command(run, words)
+                result = self._launch(run, folder, words, control, watch, limit=90, box=box)
+                result.update(_stamps({'argv':words}, revision, box, False))
+                unchanged = overlay_git_metadata_guard(box) == guard and expected_status(box.copy, side == 'red')
+                proof = read_overlay_measure(plan, box, material, collection=collection, result=result,
+                                             report=report, side=side, unchanged=unchanged)
+                if proof is None:
+                    return refused('couverture, rapport individuel ou assertions non attestés')
+                return material, proof
+        proof = None
+        try:
+            material, green = measure('green')
+            if material and green:
+                _, red = measure('red', material)
+                proof = red_green_overlay_evidence(plan, material, green=green, red=red)
+        except (ValueError, RuntimeError, NoWalls, OSError, subprocess.SubprocessError) as exc:
+            self.runs.event(run['id'], 'Rejeu non concluant : ' + type(exc).__name__ + ' (preuves ordinaires conservées).')
+        finally:
+            self._checkout(run['id'], run['head_sha'])
+        latest = self.runs.run(run['id'])
+        if latest['head_sha'] != plan.head or (latest.get('tests') or {}).get('commit') != plan.head:
+            return
+        saved = {**latest['tests'], 'red_green_attempt':attempt}
+        if proof:
+            saved['red_green_overlay'] = proof
+        self.runs.update_run(run['id'], tests=saved)
+        self.runs.event(run['id'], 'Rejeu rouge/vert exact enregistré.' if proof else 'Rejeu non concluant : aucune preuve avant/après ajoutée.')
+
     def _review(self, run_id, payload, control, *, other=False):
         """``other``: asked again after delivery, only of somebody who built none of it."""
         run = self.runs.run(run_id)
@@ -5332,9 +5498,12 @@ class Orchestrator:
             else:
                 self.runs.event(run_id, 'Aucun second modèle local qualifié pour la relecture bornée. '
                                        'Le résultat testé est conservé sans validation avancée.')
+        if not other:
+            self._replay_changed_tests(run, payload, control, self._watch(step['id']))
+            run = self.runs.run(run_id)
         prompt = REVIEW_RULES + self._brief(
             payload, demande=self._wish(run), referentiel=self._reference(run_id), difference=self._diff(run), **self._past(run),
-            alertes=self._alerts(run), tests_avant=brief_results(run['baseline']),
+            alertes=self._alerts(run), tests_avant=brief_results(run['baseline']), rejeu_tests_candidats=self._red_green_report(run),
             tests_apres=brief_results((run['tests'] or {}).get('results')),
             resumes=[(s['detail'] or {}).get('text', '') for s in steps if s['lot'] is not None])
         review_schema = REVIEW_SCHEMA
@@ -6690,6 +6859,60 @@ class Orchestrator:
                                  'vérifié de nouveau. Rien n’a été modifié.') from None
             raise ValueError(f'Le résultat n’a pas pu être ajouté au projet. Rien n’a été modifié. {clip(str(exc), 300)}') from None
         self.runs.event(run_id, f'Intégré dans {run["base_branch"]} à la demande de l’utilisateur. Version précédente : {before[:12]}.')
+        self._remember_first_pass(run_id, before)
+
+    def _remember_first_pass(self, run_id, before):
+        """Only a normal integration now observed, with independently proved repair.
+
+        Optional learning cannot undo the integration, and is never backfilled
+        from a previous integration or a review with missing criteria.
+        """
+        from local_history import first_pass_repair_episode, EpisodeStore, folder
+        try:
+            with self.runs.lock(run_id):
+                run = self.runs.run(run_id)
+                root = run['root']
+                evidence = (run.get('tests') or {}).get('red_green_overlay')
+                if (not evidence or not self.integrated(run_id) or before != run['base_sha'] or active(root)
+                        or not advanced_independent_review(run.get('review')) or run.get('corrections')):
+                    return
+                steps = self.runs.steps(run_id)
+                delivery = [step for step in steps if step['kind'] == 'delivery']
+                normal_delivery = (len(delivery) == 1 and delivery[0]['state'] == 'completed' and not any(
+                    event['message'].startswith('Livraison avec réserves décidée') for event in self.runs.events(run_id)))
+                payload = self._framing(run['framing_id'])['payload']
+                head_ = git(root, 'rev-parse', 'HEAD')
+                branch = git(root, 'branch', '--show-current')
+                if head_ != run['head_sha'] or branch != run['base_branch']:
+                    return
+                parents = git(root, 'rev-list', '--parents', '-n', '1', head_).split()[1:]
+                changes = self._red_green_changes(root, before, head_)
+                if not changes:
+                    return
+                blobs = {}
+                scope_allowed = True
+                for status, path, _, _ in changes:
+                    old, new = self._replay_tree_entry(root, before, path), self._replay_tree_entry(root, head_, path)
+                    if (not new or new.kind != 'blob' or new.mode not in ('100644','100755')
+                            or (status == 'A' and old is not None)
+                            or (status == 'M' and (not old or old.kind != 'blob' or old.mode != new.mode))):
+                        scope_allowed = False
+                    if new and any(isinstance(item, dict) and item.get('path') == path for item in evidence.get('overlay', ())):
+                        blobs[path] = new.oid
+                points = self.reliability(run_id)
+                episode = first_pass_repair_episode(run, steps, integrated=True, integration_head=head_,
+                    integration_branch=branch, parents=parents, changes=changes, blobs=blobs, normal_delivery=normal_delivery,
+                    adopted=bool(adopted(payload)), no_reserves=not (fiabilite.locked(points) or fiabilite.to_accept(points)),
+                    scope_allowed=scope_allowed, expected_criteria=payload.get('acceptance'))
+                if episode and git(root, 'rev-parse', 'HEAD') == head_ and git(root, 'branch', '--show-current') == branch:
+                    EpisodeStore(folder(root) / 'episodes.sqlite', timeout=0.1).record_validated_fix(*episode, once=True)
+                    self.runs.event(run_id, 'Mémoire : réparation prouvée au premier passage, après intégration.')
+        except Exception as exc:
+            try:
+                self.runs.event(run_id, 'Mémoire des réparations indisponible : ' + type(exc).__name__)
+            except Exception:
+                pass
+
 
     @staticmethod
     def _tokens(calls):
@@ -6766,6 +6989,11 @@ class Orchestrator:
             baseline = checks.get('baseline', {})
             text = baseline.get('text') if baseline.get('resume') else outcome_text(run['baseline'])
             lines += ['### Avant modification', '', text or 'Aucun lancement enregistré.', '']
+        if (replay := self._red_green_report(run)):
+            lines += ['### Rejeu rouge/vert distinct', '', replay['nature'],
+                      f'- Départ {replay["base"][:12]} : {len(replay["rouges"])} échec(s) d’assertion, {replay["verts_avant"]} réussite(s).',
+                      f'- Candidat {replay["head"][:12]} : {replay["verts_apres"]} réussite(s).',
+                      *[f'- Défaut reproduit : `{node}`' for node in replay['rouges']], '']
         lines += ['### Résultat de la mission', '']
         detail = checks.get('tests', {})
         tests = run['tests'] or {}

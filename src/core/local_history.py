@@ -276,6 +276,182 @@ def merge(root, branch):
                          + 'Rien n’a été modifié.') from None
 
 
+def first_pass_repair_episode(run, steps, *, integrated, integration_head, integration_branch,
+                              parents, changes, blobs, normal_delivery, adopted, no_reserves,
+                              scope_allowed, expected_criteria):
+    """Return existing EpisodeStore arguments for a proved first-pass repair, or None.
+
+    This is a pure, fail-closed eligibility check, NOT a proof builder. The
+    caller must read the persisted engine trace, establish the exact integration
+    event, current Git HEAD/branch/parents, complete diff and test blob IDs under
+    its existing locks, read the approved acceptance criteria, and enforce
+    normal delivery and protected-scope policy. Never pass an AI claim as one
+    of these facts. Overlay evidence was measured
+    in the controlled replays; a collection or ordinary green run alone is not it.
+    No database is opened here. Persist a returned tuple with once=True only
+    after confirmed integration; existing recall performs its own Git check.
+    """
+    try:
+        return _first_pass_repair_episode(run, steps, integrated=integrated,
+            integration_head=integration_head, integration_branch=integration_branch,
+            parents=parents, changes=changes, blobs=blobs, normal_delivery=normal_delivery,
+            adopted=adopted, no_reserves=no_reserves, scope_allowed=scope_allowed,
+            expected_criteria=expected_criteria)
+    except (AttributeError, KeyError, TypeError, ValueError, ImportError):
+        return None
+
+
+def _first_pass_repair_episode(run, steps, *, integrated, integration_head, integration_branch,
+                               parents, changes, blobs, normal_delivery, adopted, no_reserves,
+                               scope_allowed, expected_criteria):
+    import json
+    from check_scope import _replay_command, _replay_counts, _replay_finished, _replay_path
+
+    def sha(value, n=None):
+        return (isinstance(value, str) and len(value) in (40, 64)
+                and (n is None or len(value) == n) and re.fullmatch(r'[0-9a-f]+', value))
+
+    if not (integrated is True and normal_delivery is True and adopted is False
+            and no_reserves is True and scope_allowed is True):
+        return None
+    if (run['state'] != 'delivered' or type(run['corrections']) is not int or run['corrections'] != 0
+            or run['accepted'] not in (None, {})):
+        return None
+    base, head, branch = run['base_sha'], run['head_sha'], run['base_branch']
+    if (not sha(base) or not sha(head, len(base)) or base == head or not isinstance(branch, str) or not branch
+            or integration_head != head or integration_branch != branch
+            or not isinstance(parents, (list, tuple)) or tuple(parents) != (base,)):
+        return None
+    review, tests = run['review'], run['tests']
+    if (review['commit'] != head or review['verdict'] != 'approved' or review['independent'] is not True
+            or review.get('local_bounded') or review.get('bounded_independent')
+            or review.get('criteria_unmatched') or review.get('criteria_duplicates')
+            or not isinstance(review['agent'], str) or review['agent'] in ('', 'local')
+            or not isinstance(review['criteria'], list) or not review['criteria']
+            or any(c['status'] != 'met' for c in review['criteria'])
+            or not isinstance(review['issues'], list) or any(c['severity'] == 'blocking' for c in review['issues'])
+            or tests['commit'] != head):
+        return None
+    if (not isinstance(expected_criteria, list) or not expected_criteria
+            or any(not isinstance(c, str) or not c.strip() for c in expected_criteria)
+            or len(set(expected_criteria)) != len(expected_criteria)
+            or len(review['criteria']) != len(expected_criteria)
+            or {c['criterion'] for c in review['criteria']} != set(expected_criteria)):
+        return None
+    # The durable evidence comes from the controlled S4 overlay (never the
+    # original pytest collection, a report summary, or a supervisor assertion).
+    proof = tests['red_green_overlay']
+    if (set(proof) != {'kind','base','head','argv','empreinte','overlay','nodes','red','green'}
+            or proof['kind'] != 'base_with_candidate_tests' or proof['base'] != base or proof['head'] != head
+            or not isinstance(proof['argv'], list) or not isinstance(proof['empreinte'], list)
+            or len(proof['empreinte']) != 7 or any(v is None for v in proof['empreinte'])):
+        return None
+    selected = _replay_command(proof['argv'])  # same explicit-test command contract as S4
+    overlay, nodes, red, green = proof['overlay'], proof['nodes'], proof['red'], proof['green']
+    if (not isinstance(overlay, list) or not 1 <= len(overlay) <= 3
+            or not isinstance(nodes, list) or not 1 <= len(nodes) <= 60
+            or any(not isinstance(node, str) or not node or len(node) > 4000
+                   or '\0' in node or '\n' in node or '\r' in node for node in nodes)
+            or len(set(nodes)) != len(nodes) or not isinstance(red, dict) or not isinstance(green, dict)
+            or set(red) != set(nodes) or set(green) != set(nodes)
+            or any(state not in ('passed','failed') for state in red.values())
+            or any(state != 'passed' for state in green.values()) or 'failed' not in red.values()):
+        return None
+    paths = {}
+    for test in overlay:
+        if set(test) != {'path','blob','sha256'}:
+            return None
+        path = _replay_path(test['path'])
+        if (path.as_posix() not in selected or test['path'] in paths
+                or not sha(test['blob'], len(head)) or not sha(test['sha256'], 64)):
+            return None
+        paths[test['path']] = test['blob']
+    if set(paths) != set(selected) or not isinstance(blobs, dict) or blobs != paths:
+        return None
+    collected_files = set()
+    for node in nodes:
+        name, sep, test = node.partition('::')
+        if not sep or name not in paths or not test.startswith('test_'):
+            return None
+        collected_files.add(name)
+    if collected_files != set(paths):
+        return None
+    # The full actual diff must describe one existing ordinary Python product
+    # file, plus precisely the modified/added tests from the replay. The
+    # trusted scope check also rejects protected code and changed Git modes.
+    if not isinstance(changes, (list, tuple)) or len(changes) != len(paths) + 1:
+        return None
+    product, changed, count = '', set(), 0
+    forbidden = {'conftest.py','setup.py','__init__.py','sitecustomize.py','usercustomize.py'}
+    for row in changes:
+        status, name, plus, minus = row
+        p = _replay_path(name)
+        if (name.casefold() in {c.casefold() for c in changed} or p.suffix != '.py'
+                or p.name.lower() in forbidden or status not in ('A','M')
+                or any(type(n) is not int or n < 0 for n in (plus, minus))):
+            return None
+        changed.add(name)
+        count += plus + minus
+        if name in paths:
+            continue
+        if (product or status != 'M' or any(n.lower().startswith('test') or n.lower().endswith('_test.py') for n in p.parts)
+                or re.search(r'secur|s\u00e9cur|secret|protect|guard|sandbox|enclos|allowlist|permission|access[_-]?control|auth(?!or)|authori[sz]|redact|gitleaks|bandit|(?:^|/)mxc(?:\.|/)', name, re.I)):
+            return None
+        product = name
+    if not product or changed != set(paths) | {product} or not 1 <= count <= 200:
+        return None
+    plan = run['plan']
+    if (not isinstance(plan, list) or len(plan) != 1 or plan[0]['changes_files'] is not True
+            or not isinstance(plan[0]['files'], list) or len(plan[0]['files']) != len(changed) or set(plan[0]['files']) != changed):
+        return None
+    makers = [s for s in steps if s['kind'] == 'development']
+    corrections = [s for s in steps if s['kind'] == 'correction']
+    reviews = [s for s in steps if s['kind'] == 'review']
+    # The review flag alone does not establish advanced reasoning. Use the
+    # actual completed step, not the requested level or the model's claim.
+    if (len(makers) != 1 or len(corrections) != 1 or corrections[0]['state'] != 'skipped'
+            or len(reviews) != 1 or reviews[0]['state'] != 'completed'
+            or reviews[0]['agent'] != review['agent'] or type(reviews[0]['level']) is not int
+            or reviews[0]['level'] != 3):
+        return None
+    step = makers[0]
+    detail = step['detail']
+    author, model, level = step['agent'], step['model'] or step['agent'], step['level']
+    if (step['state'] != 'completed' or not isinstance(author, str) or author in ('', 'local', review['agent'])
+            or not isinstance(model, str) or not re.fullmatch(r'[\w ./:-]{1,160}', model)
+            or type(level) is not int or not 1 <= level <= 3
+            or detail['commit'] != head or not isinstance(detail['files'], list)
+            or len(detail['files']) != len(changed) or set(detail['files']) != changed
+            or detail['unplanned'] != [] or detail.get('avec') is not None):
+        return None
+    authors = detail.get('auteurs', [])  # direct development has no split-author metadata
+    if (not isinstance(authors, list) or any(not isinstance(a, (list, tuple)) or len(a) != 3
+            or tuple(a) != (step['agent'], step['model'] or '', level) for a in authors)):
+        return None
+    results = tests['results']
+    uncertain = ('incomplet','enceinte','droits','non_verifies','origine_non_verifiee','comparaison_non_verifiee',
+                 'git_setup_blocked','deferred','failed','instables','nouveaux','partial','conserves','reutilise',
+                 'reused','groupes','asked')
+    if (not isinstance(results, list) or not results or any(r['status'] != 'passed'
+            or type(r.get('code')) is not int or r['code'] != 0
+            or any(r.get(k) for k in uncertain) for r in results)):
+        return None
+    measured = [r for r in results if r.get('argv') == proof['argv'] and not r.get('tool')]
+    if (len(measured) != 1 or not _replay_finished(measured[0], 'passed', 0, proof['empreinte'])
+            or (_replay_counts(measured[0].get('output')) or {}).get('passed') != len(nodes)):
+        return None
+    # Other executed tests also require actual positive counts, not a skipped
+    # or partial suite; only the chosen overlay establishes per-node proof.
+    for row in results:
+        if not row.get('tool'):
+            counts = _replay_counts(row.get('output')) or {}
+            if not counts.get('passed') or counts.get('failed'):
+                return None
+    failed = sorted(node for node, status in red.items() if status == 'failed')
+    digest = hashlib.sha256(json.dumps(failed).encode()).hexdigest()
+    return (product, 'R\u00e9gression pytest ' + digest, 'Avant ' + base, 'Correction Git ' + head, model)
+
+
 class EpisodeStore:
     def __init__(self, db_path, *, timeout=10):
         self.timeout = timeout

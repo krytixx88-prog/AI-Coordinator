@@ -1601,3 +1601,56 @@ def test_build_transmits_planned_checks_without_changing_them(world):
     assert chain.execute(run_id) == 'delivered'
     assert seen and any('pytest' in v for v in seen)
     assert chain.runs.run(run_id)['commands'] == original
+
+
+def test_new_test_is_replayed_on_base_before_review_in_separate_enclosures(world, monkeypatch):
+    import json
+    import local_history
+    monkeypatch.setattr(local_history, "HOME", world.tmp / "histories")
+    criterion = "Le test reproduit un échec sur la version d'origine et réussit après correction."
+    # The original existing test passes. The added test exposes an actual edge defect.
+    (world.root / 'calc.py').write_text('def add(a, b):\n    return a + b if a >= 0 else 0\n', encoding='utf-8')
+    sh(world.root, 'add', '--', 'calc.py'); sh(world.root, 'commit', '-m', 'edge defect')
+    before = sh(world.root, 'rev-parse', 'HEAD')
+    def build(cwd, prompt):
+        good(cwd, prompt)
+        with (cwd / 'test_calc.py').open('a', encoding='utf-8') as out:
+            out.write('\ndef test_negative():\n    assert add(-2, 3) == 1\n')
+    def review(cwd):
+        return {'verdict':'approved','summary':'Relu','issues':[], 'criteria':[{'criterion':criterion,'status':'met','evidence':'Rejeu exact'}]}
+    developer=Scripted('dev',build=build,plan=[step(0,files=('calc.py','test_calc.py'))])
+    reviewer=Scripted('reviewer',review=review)
+    observed=[]
+    original=reviewer._run
+    def wrapped(prompt,*args,**kwargs):
+        data=json.JSONDecoder().raw_decode(prompt.split('\n\n--- DONN\u00c9ES ---\n',1)[1])[0]
+        if 'rejeu_tests_candidats' in data:
+            observed.append(data['rejeu_tests_candidats'])
+        return original(prompt,*args,**kwargs)
+    reviewer._run=wrapped
+    chain, run_id=world(developer,reviewer,commands=([*TEST,'test_calc.py'],),acceptance=(criterion,))
+    assert chain.execute(run_id)=='delivered',world.runs.run(run_id)['message']
+    run=world.runs.run(run_id);proof=run['tests'].get('red_green_overlay')
+    assert proof and proof['base']==before and proof['head']==run['head_sha']
+    assert proof['red']=={'test_calc.py::test_add':'passed','test_calc.py::test_negative':'failed'}
+    assert set(proof['green'].values())=={'passed'}
+    assert observed and observed[-1]['rouges']==['test_calc.py::test_negative']
+    assert sh(world.root,'rev-parse','HEAD')==before
+    assert 'test_negative' not in (world.root/'test_calc.py').read_text(encoding='utf-8')
+    assert 'Rejeu rouge/vert' in Path(run['report']).read_text(encoding='utf-8')
+    memory = local_history.folder(world.root) / 'episodes.sqlite'
+    assert not memory.exists()  # delivery alone is not an integrated repair
+    assert not orchestrator._prior_fixes(world.root, world.root, ['calc.py'])
+    chain.integrate(run_id)
+    assert memory.exists()
+    recorded = local_history.EpisodeStore(memory).recall_similar_fixes('calc regression pytest')
+    assert len(recorded) == 1 and recorded[0]['target_relpath'] == 'calc.py'
+    assert recorded[0]['anti_pattern'] == 'Avant ' + before
+    chain.integrate(run_id)
+    assert len(local_history.EpisodeStore(memory).recall_similar_fixes('calc regression pytest')) == 1
+    hints = orchestrator._prior_fixes(world.root, world.root, ['calc.py'])
+    assert hints['rappels_a_verifier'][0]['revision'] == run['head_sha'][:12]
+    with (world.root / 'calc.py').open('a', encoding='utf-8') as out:
+        out.write('\n# Subsequent change invalidates this exact proof.\n')
+    sh(world.root, 'add', '--', 'calc.py'); sh(world.root, 'commit', '-m', 'new source revision')
+    assert not orchestrator._prior_fixes(world.root, world.root, ['calc.py'])
