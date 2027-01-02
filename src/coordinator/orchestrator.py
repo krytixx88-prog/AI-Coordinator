@@ -3357,7 +3357,10 @@ class Orchestrator:
                 else:
                     ask = lambda *away: self.pool.select(level=level, write=mode == WRITE, avoid=avoid, prefer=prefer,
                                                          exclude=(*out, *away), gratuit=voeu, **strict)
-                    choice = (ask(*kept) if kept else None) or ask()      # the last judge writes only if nobody else can
+                    choose = lambda *away: (ask(*kept, *away) if kept else None) or ask(*away)
+                    choice = choose()      # the last judge writes only if nobody else can
+                    if mode == WRITE and voeu == 'exigence':
+                        choice = self._preserve_free_reviewer(run_id, run, choice, choose, level)
             except AgentError as exc:
                 allow_local_fb = os.environ.get('AI_COORDINATOR_LOCAL_FALLBACK') == '1'
                 if allow_local_fb and level > ECONOMY and voeu != 'exigence' and not kept and exc.kind in ('quota', 'unavailable'):
@@ -5036,6 +5039,45 @@ class Orchestrator:
         strangers = [a.id for a in self.pool.eligible(level=ADVANCED, gratuit=voeu, strict_level=True)
                      if a.id not in builders and self.pool.status(a.id).ready]
         return tuple(strangers) if builders and len(strangers) == 1 else ()
+
+    def _preserve_free_reviewer(self, run_id, run, choice, choose, level):
+        """For one simple tested lot, prefer an ordinary free writer that leaves an independent judge.
+
+        This is a choice, not a reservation: the later review still checks its own actual level,
+        authors and availability. Reuse normal selection, including its cached status and exclusions.
+        If the one natural alternative cannot help, keep the normal choice.
+        """
+        plan = run.get('plan') or []
+        if (choice is None or level >= ADVANCED or len(plan) != 1 or not run.get('commands')
+                or _plan_floor(run, tested=True) != ECONOMY or not plan[0].get('changes_files')
+                or not _free_agent(choice.agent)):
+            return choice
+        makers = [s for s in self.runs.steps(run_id) if s['kind'] in ('development', 'correction')
+                  and (s.get('agent') or (s.get('detail') or {}).get('auteurs'))]
+        builders = {who for s in makers for who, _, _ in written_by(s)} - {''}
+
+        def independent(candidate):
+            prospective = {'agent': candidate.agent.id, 'model': candidate.agent.model, 'level': candidate.level}
+            required = review_level(run, [*makers, prospective])
+            excluded = tuple(sorted(builders | {candidate.agent.id}))
+            judge = self.pool.select(level=required, gratuit='exigence', strict_level=True, exclude=excluded)
+            return (judge is not None and judge.agent.id not in excluded and judge.level >= required
+                    and _free_agent(judge.agent) and self.pool.failing(judge.agent.key) < self.pool.STREAK)
+
+        try:
+            if independent(choice):
+                return choice
+            alternative = choose(choice.agent.id)
+            if (alternative is None or alternative.agent.id == choice.agent.id or alternative.level < level
+                    or not _free_agent(alternative.agent)
+                    or self.pool.failing(alternative.agent.key, write=True) >= self.pool.STREAK
+                    or not independent(alternative)):
+                return choice
+        except AgentError:
+            # Speculative availability checks may not defeat a usable normal choice.
+            return choice
+        return replace(alternative, reason=alternative.reason +
+                       ' ; laisse une possibilité de contrôle indépendant au niveau requis')
 
     def _mechanical_repair_scope(self, run, payload):
         """One targeted repair of a measured new ordinary test failure.

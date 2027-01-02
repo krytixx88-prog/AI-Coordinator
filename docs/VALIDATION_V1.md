@@ -1976,3 +1976,48 @@ et de la télémétrie dépassent le budget de sources entières de D66,
 aucun cadrage incomplet n'a été forcé. Ce lot corrige un défaut concret
 Q-G, ne qualifie pas G3 réel ni G5. Suite globale exacte à renouveler
 au jalon final, le produit ayant changé depuis `ca0b7c8`.
+
+## Attribution anticipative d’un contrôleur gratuit — 2 janvier 2027, 04 h 55
+
+Blocage observé lors de la préparation de la correction du rapport des
+coûts (0,004 € affiché 0,00 €). Diagnostic de sélection sans inférence,
+à partir des offres réellement disponibles, des observations et refus
+existants lus sans modification : politique gratuite stricte, cadrage
+Ollama qwen2.5-coder:7b niveau 2 ; le choix naturel d'écriture niveau 1
+était Ollama ficsit-agent:latest, alors que le seul contrôleur indépendant
+niveau 2 possible après un autre auteur niveau 1 était Ollama. Après
+l'auteur Ollama, aucune relecture indépendante de niveau 2 n'était
+disponible. OpenCode proposait neuf SKU gratuits, dont DeepSeek V4.1
+Flash Free ; aucun abonnement n'est nécessaire dans cette voie. Offres
+ne signifient pas quota futur garanti. Claude Sonnet est écarté de cet
+essai strict : crédits supplémentaires actuels non vérifiés.
+
+Reproduction avec le vrai `AgentPool.select` et `review_level`, deux
+adaptateurs gratuits fictifs + abonnement : choix auteur sans juge,
+alternative gratuite même niveau qui laisse un juge distinct. Deux
+contre-exemples rouges avant, 16/16 contrôles ciblés après correction.
+209 tests voisins réussis (autonomie, coût et périmètre D66, contrôle
+local borné ; première version du lot, puis 16/16 exacts après le dernier
+garde AgentError). Relecture indépendante favorable.
+
+Dans `_ask`, politique `exigence` et un seul lot simple testé, seule
+une alternative normale, éligible et gratuite de niveau au moins égal,
+peut être préférée si le choix initial ne laisse pas un contrôleur
+distinct strict au niveau requis et que l'alternative en laisse un.
+`review_level` est calculé sur le plan, tous les auteurs et leurs niveaux
+réels ainsi que le choix prospectif, pas sur le niveau maximal annoncé.
+Aucun affaiblissement du niveau ou de la politique de coût, aucune
+réservation fictive : la revue ultérieure revalide tout. Un échec de
+sonde spéculative ou aucune alternative adaptée laisse le choix normal.
+Les autres politiques, lots multiples et `_spare` existant sont inchangés.
+Réutilisation du sélecteur et de son cache normal, sans refresh forcé,
+sans appel modèle ni quota abonnement. Un cache gratuit froid/périmé
+peut naturellement relire les offres ou l'inventaire, non une inférence.
+
+Rejeu du diagnostic réel en lecture seule après correction, mêmes offres
+et historiques : écriture avant Ollama ficsit-agent:latest niveau 1,
+après **OpenCode DeepSeek V4.1 Flash Free niveau 1** ; contrôle prospectif
+**Ollama qwen2.5-coder:7b niveau 2**, indépendance par fournisseur, aucun
+échec récent déclaré pour ces deux choix. Le cadrage reste Ollama niveau 2.
+C'est la preuve du meilleur arbitrage dans ce contexte, pas encore une
+mission livrée ; aucun appel de modèle, aucun changement de profil.
