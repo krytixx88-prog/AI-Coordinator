@@ -395,7 +395,8 @@ class MainWindow(QMainWindow):
             return
         project = self._vm.get_active_project()
         if project is not None and self._vm.coordination is not None:
-            CleanupDialog(self._vm.coordination, project.root_path, self, scope_valid=self._quick_scope(project)).exec()
+            CleanupDialog(self._vm.coordination, project.root_path, self, scope_valid=self._quick_scope(project),
+                          operation=project.kind == "operation").exec()
             self._reread(quiet=True)
 
     def _montrer_puis_relire(self) -> None:

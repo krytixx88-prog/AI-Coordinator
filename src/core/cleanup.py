@@ -7,9 +7,13 @@ identical; they are deleted only by a second, separate decision.
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import json
+import marshal
 import os
 import re
+import stat
+import sys
 import time
 from pathlib import Path, PurePosixPath
 from uuid import uuid4
@@ -157,8 +161,190 @@ def _branches(root, requests):
         yield item
 
 
-def scan(root, *, requests=open_requests, seconds=SCAN_SECONDS):
+LOCAL_CACHE = 'operation_non_git'
+LOCAL_LIMIT = 128             # only direct entries in root/__pycache__, no recursive traversal
+LOCAL_MAX_BYTES = 2_000_000   # per cache; at most 16 MB of candidate content per scan
+LOCAL_TOTAL_BYTES = 16_000_000
+LOCAL_MAX_SOURCE_BYTES = 256_000
+
+
+def _present(path):
+    try:
+        return path.lstat()
+    except FileNotFoundError:
+        return None
+
+
+def _no_git(root):
+    """No fallback on a failed Git command: an actual or ambiguous repository keeps Git's guards."""
+    for folder in (root, *root.parents):
+        if _present(folder / '.git') is not None:
+            return False
+        if _present(folder / 'HEAD') is not None and _present(folder / 'objects') is not None:
+            return False     # bare or damaged repository, never a plain operation folder
+    if any(os.environ.get(k) for k in ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE')):
+        raise ValueError('Contexte Git ambigu : aucun nettoyage sans Git.')
+    return True
+
+
+def _reparse(info):
+    return bool(getattr(info, 'st_file_attributes', 0) & getattr(stat, 'FILE_ATTRIBUTE_REPARSE_POINT', 0))
+
+
+def _dir_chain(path):
+    """Identity (not just name), without following any link, junction or other reparse point."""
+    chain = []
+    for part in reversed((path, *path.parents)):
+        info = part.lstat()
+        if not stat.S_ISDIR(info.st_mode) or _reparse(info) or _is_link(part) or not info.st_ino:
+            raise ValueError('Dossier non ordinaire ou identité illisible : aucun déplacement.')
+        chain.append([str(part), info.st_dev, info.st_ino])
+    return chain
+
+
+def _operation_root(root, *, require_no_git=True):
+    path = Path(root).absolute()
+    if os.name != 'nt':
+        raise ValueError('Nettoyage opérationnel non-Git réservé à Windows : aucun déplacement.')
+    if not path.drive or path.drive.startswith('\\') or path == Path(path.anchor):
+        raise ValueError('Choisissez un dossier local ciblé, pas un volume entier ou partagé.')
+    import ctypes
+    if ctypes.windll.kernel32.GetDriveTypeW(str(path.anchor)) != 3:
+        raise ValueError('Le dossier doit se trouver sur un disque local fixe.')
+    home = Path.home().absolute()
+    if path.is_relative_to(home.parent) and not path.is_relative_to(home):
+        raise ValueError('Autre profil utilisateur : aucun déplacement.')
+    broad = [home / n for n in ('Desktop', 'Documents', 'Downloads', 'Pictures', 'Videos', 'Music', 'OneDrive')]
+    if home.is_relative_to(path) or path in broad:
+        raise ValueError('Choisissez un sous-dossier opérationnel précis, pas une bibliothèque entière.')
+    if path.is_relative_to(home):
+        hidden = getattr(stat, 'FILE_ATTRIBUTE_HIDDEN', 0)
+        for folder in (path, *path.parents):
+            if folder == home:
+                break
+            if folder.name.startswith('.') or getattr(folder.lstat(), 'st_file_attributes', 0) & hidden:
+                raise ValueError('Répertoire de profil caché : aucun déplacement.')
+    sensitive = [home / 'AppData', home / '.ai-coordinator', home / '.codex',
+                 *(home / n for n in ('OneDrive', 'Dropbox', 'Google Drive')),
+                 *(Path(path.anchor) / n for n in ('Windows', 'Program Files', 'Program Files (x86)',
+                                                  'ProgramData', '$Recycle.Bin', 'System Volume Information', 'Recovery'))]
+    sensitive.extend(Path(os.environ[k]).absolute() for k in ('OneDrive', 'OneDriveConsumer', 'OneDriveCommercial')
+                     if os.environ.get(k))
+    sensitive.extend(Path(os.environ[k]).absolute() for k in ('SystemRoot', 'windir', 'ProgramFiles',
+                     'ProgramFiles(x86)', 'ProgramW6432', 'ProgramData', 'APPDATA', 'LOCALAPPDATA') if os.environ.get(k))
+    if any(path.is_relative_to(p) or p.is_relative_to(path) for p in sensitive):
+        raise ValueError('Dossier système, applicatif ou profil protégé : aucun déplacement.')
+    chain = _dir_chain(path)
+    if path.resolve(strict=True) != path:
+        raise ValueError('Dossier redirigé : aucun déplacement.')
+    if require_no_git and not _no_git(path):
+        raise ValueError('Un dépôt Git existe désormais : relisez le projet.')
+    return path, chain
+
+
+def _regular(path):
+    info = path.lstat()
+    if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or _reparse(info)
+            or _is_link(path) or not info.st_ino):
+        raise ValueError('Fichier non ordinaire, lié ou identité illisible.')
+    return [info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns]
+
+
+def _cache_bytes(path, *, maximum=LOCAL_MAX_BYTES, minimum=16):
+    identity = _regular(path)
+    if identity[2] < minimum or identity[2] > maximum:
+        raise ValueError('Cache hors limites de cette lecture.')
+    with path.open('rb') as stream:
+        info = os.fstat(stream.fileno())
+        if [info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns] != identity or info.st_nlink != 1:
+            raise ValueError('Fichier changé pendant la lecture.')
+        data = stream.read(maximum + 1)
+    if len(data) != identity[2] or _regular(path) != identity:
+        raise ValueError('Fichier changé pendant la lecture.')
+    return identity, data
+
+
+def _local_candidate(root, chain, name, *, expected_size=None):
+    # No arbitrary file/folder or path traversal: just a recognised direct Python cache.
+    parts = PurePosixPath(name).parts
+    if len(parts) != 2 or parts[0] != '__pycache__' or '\\' in name:
+        raise ValueError('Cache hors périmètre de cette opération.')
+    tag = re.escape(sys.implementation.cache_tag or '')
+    match = re.fullmatch(r'([A-Za-z_][A-Za-z_0-9]*)\.' + tag + r'(?:\.opt-[12])?\.pyc', parts[1])
+    if not match:
+        raise ValueError('Nom du cache Python non reconnu.')
+    source = root / (match[1] + '.py')
+    cache = root / name
+    dirs = _dir_chain(cache.parent)
+    if dirs[:-1] != chain or not _no_git(cache.parent):
+        raise ValueError('Le dossier du cache a changé ou appartient à Git.')
+    if expected_size is not None and _regular(cache)[2] != expected_size:
+        raise ValueError('Taille du cache modifiée depuis la sélection.')
+    source_info, source_bytes = _cache_bytes(source, maximum=LOCAL_MAX_SOURCE_BYTES, minimum=0)
+    if _dir_chain(cache.parent) != dirs:
+        raise ValueError('Dossier du cache modifié pendant la lecture.')
+    identity, data = _cache_bytes(cache)
+    if time.time() - identity[3] / 1e9 < RECENT_DAYS * 86400:
+        raise ValueError('Cache récent : laissé en place.')
+    # Timestamp bytecode only: magic, flags, source size and timestamp must agree.
+    # Never unmarshal or execute bytecode; hash-based or ambiguous cache formats stay untouched.
+    if (data[:4] != importlib.util.MAGIC_NUMBER or data[4:8] != bytes(4)
+            or int.from_bytes(data[8:12], 'little') != (source_info[3] // 1_000_000_000) & 0xffffffff
+            or int.from_bytes(data[12:16], 'little') != source_info[2] & 0xffffffff
+            or _regular(source) != source_info or _dir_chain(cache.parent) != dirs):
+        raise ValueError('Cache non prouvé reproductible par sa source.')
+    # Compare with freshly compiled bytes, but never execute source or deserialize cache contents.
+    # Header-only imitations and mismatched bytecode are not proven regenerable.
+    optimize = int(parts[1][-5]) if parts[1].endswith(('.opt-1.pyc', '.opt-2.pyc')) else 0
+    try:
+        code = compile(source_bytes, str(source), 'exec', dont_inherit=True, optimize=optimize)
+        expected = marshal.dumps(code)
+    except (SyntaxError, ValueError, OverflowError) as exc:
+        raise ValueError('Source Python non recompilable : cache conservé.') from exc
+    if data[16:] != expected or _regular(source) != source_info:
+        raise ValueError('Octets du cache non reproduits par la source : conservé.')
+    return {'kind': 'fichier', 'name': name, 'origin': LOCAL_CACHE, 'mode': LOCAL_CACHE,
+            'category': REBUILD, 'use': 'Ancien cache Python reconnu, source présente', 'risk': 'Faible, restauration possible',
+            'size': identity[2], 'mtime': identity[3] / 1e9,
+            'fingerprint': hashlib.sha256(data).hexdigest(), 'identity': identity, 'source': source_info,
+            'source_fingerprint': hashlib.sha256(source_bytes).hexdigest(), 'dirs': dirs}
+
+
+def _scan_operation(root, seconds):
+    root, chain = _operation_root(root)
+    folder = root / '__pycache__'
+    if _present(folder) is None:
+        return []
+    if _dir_chain(folder)[:-1] != chain or not _no_git(folder):
+        raise ValueError('Dossier de cache protégé ou appartenant à Git.')
+    deadline, total, found = time.monotonic() + seconds, 0, []
+    with os.scandir(folder) as entries:
+        for n, entry in enumerate(entries):
+            if n >= LOCAL_LIMIT or time.monotonic() >= deadline or total >= LOCAL_TOTAL_BYTES:
+                break
+            if not entry.name.endswith('.pyc'):
+                continue
+            try:
+                size = _regular(Path(entry.path))[2]
+                if size + LOCAL_MAX_SOURCE_BYTES > LOCAL_TOTAL_BYTES - total or size > LOCAL_MAX_BYTES:
+                    continue
+                total += size + LOCAL_MAX_SOURCE_BYTES
+                found.append(_local_candidate(root, chain, '__pycache__/' + entry.name))
+            except (OSError, ValueError):
+                continue      # doubt always leaves the file alone
+    return sorted(found, key=lambda row: row['name'])
+
+
+def scan(root, *, requests=open_requests, seconds=SCAN_SECONDS, operation=False):
     """Read-only list of what could be cleaned, protected elements included with their reason."""
+    if operation and (not root or not Path(root).is_absolute()):
+        raise ValueError('Un dossier opérationnel précis est requis.')
+    if operation and os.name == 'nt':
+        import ctypes
+        if ctypes.windll.kernel32.GetDriveTypeW(str(Path(root).anchor)) != 3:
+            raise ValueError('Choisissez un dossier opérationnel sur un disque local fixe.')
+    if operation and _no_git(Path(root).absolute()):
+        return _scan_operation(root, seconds)
     root, deadline, found = Path(root).resolve(), time.monotonic() + seconds, []
     head(root)
     # Known caches first: a huge unknown folder must not use up the time they need.
@@ -217,6 +403,8 @@ class Quarantine:
         for path in sorted(self._records().glob('*.json')) if self._records().is_dir() else []:
             record = json.loads(path.read_text(encoding='utf-8'))
             if record['kind'] == 'fichier' and not os.path.lexists(record['stored']):
+                if record.get('mode') == LOCAL_CACHE:
+                    continue  # no inference or removal of a non-Git record on an absent disk/file
                 if record['state'] != 'supprimé' and os.path.lexists(Path(record['root']) / record['name']):
                     path.unlink()  # never moved, or already back
                 # Otherwise the disk may only be unplugged: the record is kept.
@@ -225,8 +413,12 @@ class Quarantine:
                 rows.append(record)
         return sorted(rows, key=lambda r: -r['at'])
 
-    def isolate(self, root, items, *, requests=open_requests):
+    def isolate(self, root, items, *, requests=open_requests, operation=False):
         """Move chosen elements; returns (records, [(name, reason)]) for what was left alone."""
+        if any(i.get('mode') == LOCAL_CACHE for i in items):
+            if not operation or not all(i.get('mode') == LOCAL_CACHE for i in items):
+                raise ValueError('Accord opérationnel non-Git absent ou sélection ambiguë.')
+            return self._isolate_operation(root, items)
         root, done, left = Path(root).resolve(), [], []
         listed = _items(root)
         listed = {name.rstrip('/'): origin for name, origin in listed.items()}
@@ -243,6 +435,125 @@ class Quarantine:
                 reason = 'utilisé par un autre programme' if isinstance(exc, PermissionError) else str(exc)
                 left.append((item['name'], reason))
         return done, left
+
+    def _local_storage(self, root, *, create=False):
+        home = self.home.absolute()
+        if home.anchor != root.anchor or home.is_relative_to(root) or root.is_relative_to(home):
+            raise ValueError('Quarantaine privée hors du dossier et sur le même disque indisponible.')
+        # Inspect existing ancestors before any mkdir; only our private storage may be created.
+        for folder in reversed((home, *home.parents)):
+            if _present(folder) is not None:
+                _dir_chain(folder)
+        if create:
+            home.mkdir(parents=True, exist_ok=True)
+            for leaf in ('registre', 'elements'):
+                folder = home / leaf
+                folder.mkdir(exist_ok=True)
+                _dir_chain(folder)
+        if _dir_chain(home)[-1][1] != _dir_chain(root)[-1][1]:
+            raise ValueError('Quarantaine sur un autre disque : aucun déplacement.')
+        _dir_chain(home / 'registre')
+        _dir_chain(home / 'elements')
+        return home
+
+    def _local_record_proof(self, record):
+        identifier = record.get('id', '')
+        if not re.fullmatch(r'[a-f0-9]{32}', identifier):
+            raise ValueError('Identifiant de quarantaine invalide.')
+        registry = self._records().absolute()
+        dirs = _dir_chain(registry)
+        if dirs != record.get('registry_dirs'):
+            raise ValueError('Registre de quarantaine modifié.')
+        path = registry / (identifier + '.json')
+        identity, raw = _cache_bytes(path, maximum=128_000, minimum=2)
+        if json.loads(raw.decode('utf-8')) != record or _dir_chain(registry) != dirs:
+            raise ValueError('Enregistrement de quarantaine modifié.')
+        return identity, hashlib.sha256(raw).hexdigest()
+
+    def _isolate_operation(self, root, items):
+        root, chain = _operation_root(root)
+        if (len(items) > LOCAL_LIMIT or any(not isinstance(i.get('size'), int) or i['size'] < 0 for i in items)
+                or sum(i['size'] + LOCAL_MAX_SOURCE_BYTES for i in items) > LOCAL_TOTAL_BYTES):
+            raise ValueError('Sélection hors limites de cette opération.')
+        home = self._local_storage(root, create=True)
+        done, left = [], []
+        registry_dirs = _dir_chain(home / 'registre')
+        for item in items:
+            try:
+                if _operation_root(root)[1] != chain or _local_candidate(root, chain, item['name'], expected_size=item['size']) != item:
+                    raise ValueError('Cache ou périmètre modifié depuis l’analyse.')
+                identifier = uuid4().hex
+                source = root / item['name']
+                stored = home / 'elements' / identifier / source.name
+                stored.parent.mkdir()
+                storage_dirs = _dir_chain(stored.parent)
+                record = {**item, 'id': identifier, 'root': str(root), 'stored': str(stored),
+                          'at': time.time(), 'state': 'isolé', 'storage_dirs': storage_dirs, 'registry_dirs': registry_dirs}
+                record_path = self._records() / (identifier + '.json')
+                proof = None
+                try:
+                    if _dir_chain(self._records().absolute()) != registry_dirs or os.path.lexists(record_path):
+                        raise ValueError('Registre de quarantaine modifié ou identifiant occupé.')
+                    self._write(record)
+                    proof = self._local_record_proof(record)
+                    if (_operation_root(root)[1] != chain or _local_candidate(root, chain, item['name'], expected_size=item['size']) != item
+                            or _dir_chain(stored.parent) != storage_dirs or self._local_record_proof(record) != proof):
+                        raise ValueError('Cache ou périmètre modifié avant le déplacement.')
+                    os.rename(source, stored)  # Windows refuses an existing destination
+                except (OSError, ValueError):
+                    if proof is not None and self._local_record_proof(record) == proof:
+                        record_path.unlink()
+                    if _dir_chain(stored.parent) == storage_dirs:
+                        stored.parent.rmdir()
+                    raise
+                try:
+                    identity, contents = _cache_bytes(stored)
+                    if (identity != record['identity'] or hashlib.sha256(contents).hexdigest() != record['fingerprint']
+                            or _dir_chain(stored.parent) != storage_dirs or self._local_record_proof(record) != proof):
+                        raise ValueError('Empreinte ou registre différent.')
+                except (OSError, ValueError) as exc:
+                    raise ValueError('Déplacement enregistré, preuve non confirmée : cache conservé en quarantaine.') from exc
+                done.append(record)
+            except (OSError, ValueError) as exc:
+                left.append((item['name'], str(exc)))
+        return done, left
+
+    def _restore_operation(self, record):
+        root, _ = _operation_root(record['root'], require_no_git=False)
+        target = root / record['name']
+        if (target.parent != root / '__pycache__' or not re.fullmatch(r'[a-f0-9]{32}', record['id'])
+                or target.suffix != '.pyc'):
+            raise ValueError('Chemin de cache inattendu : aucune restauration.')
+        if _dir_chain(target.parent) != record['dirs'] or os.path.lexists(target):
+            raise ValueError('Dossier modifié ou fichier déjà présent : aucune restauration ni remplacement.')
+        home = self._local_storage(root)
+        proof = self._local_record_proof(record)
+        stored = Path(record['stored'])
+        if stored != home / 'elements' / record['id'] / target.name:
+            raise ValueError('Emplacement de quarantaine inattendu.')
+        if _dir_chain(stored.parent) != record['storage_dirs']:
+            raise ValueError('Emplacement de quarantaine modifié.')
+        identity, data = _cache_bytes(stored)
+        if identity != record['identity'] or hashlib.sha256(data).hexdigest() != record['fingerprint']:
+            raise ValueError('Cache incomplet ou modifié : aucune restauration.')
+        if (_dir_chain(target.parent) != record['dirs'] or os.path.lexists(target)
+                or _dir_chain(stored.parent) != record['storage_dirs'] or _regular(stored) != identity
+                or self._local_record_proof(record) != proof):
+            raise ValueError('Le dossier ou le cache a changé : aucune restauration.')
+        os.rename(stored, target)  # Windows refuses an existing target, including during the final race
+        try:
+            returned, contents = _cache_bytes(target)
+            if (returned != record['identity'] or hashlib.sha256(contents).hexdigest() != record['fingerprint']
+                    or _dir_chain(target.parent) != record['dirs'] or _dir_chain(stored.parent) != record['storage_dirs']
+                    or self._local_record_proof(record) != proof):
+                raise ValueError('Empreinte ou registre différent.')
+            stored.parent.rmdir()    # never recursive, after verifying the exact directory identity
+            if self._local_record_proof(record) != proof or _dir_chain(target.parent) != record['dirs']:
+                raise ValueError('Registre ou dossier modifié après restauration.')
+            (self._records() / (record['id'] + '.json')).unlink()
+        except (OSError, ValueError) as exc:
+            raise ValueError('Déplacement de restauration effectué, mais vérification finale interrompue ; preuve conservée.') from exc
+        return record
 
     def _isolate_file(self, root, item, listed):
         source = root / item['name']
@@ -293,6 +604,8 @@ class Quarantine:
         return record
 
     def _record(self, identifier):
+        if not isinstance(identifier, str) or not re.fullmatch(r'[a-f0-9]{32}', identifier):
+            raise ValueError('Identifiant de quarantaine invalide.')
         record = next((r for r in self.held() if r['id'] == identifier), None)
         if record is None:
             raise ValueError('Élément absent de la quarantaine.')
@@ -300,6 +613,8 @@ class Quarantine:
 
     def restore(self, identifier):
         record = self._record(identifier)
+        if record.get('mode') == LOCAL_CACHE:
+            return self._restore_operation(record)
         root = Path(record['root'])
         if record['kind'] == 'branche':
             git(root, 'update-ref', 'refs/heads/' + record['name'], record['fingerprint'], '0' * 40)
@@ -321,6 +636,8 @@ class Quarantine:
     def delete(self, identifier):
         """Second decision: this is the only place where anything is destroyed."""
         record = self._record(identifier)
+        if record.get('mode') == LOCAL_CACHE:
+            raise ValueError('Suppression définitive interdite pour un cache d’opération sans Git. Restauration possible.')
         if record['kind'] == 'branche':
             git(Path(record['root']), 'update-ref', '-d', record['stored'], record['fingerprint'])
         else:

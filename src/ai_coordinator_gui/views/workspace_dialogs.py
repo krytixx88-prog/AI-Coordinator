@@ -340,9 +340,10 @@ class InspectionDialog(_TaskDialog):
 class CleanupDialog(_TaskDialog):
     """Rien n'est coché d'office ; rien n'est supprimé sans une seconde confirmation."""
 
-    def __init__(self, service, root: str, parent=None, *, scope_valid=None) -> None:
+    def __init__(self, service, root: str, parent=None, *, scope_valid=None, operation=False) -> None:
         super().__init__(parent, scope_valid=scope_valid)
         self._service, self._root, self._items = service, root, []
+        self._operation = operation
         self.setWindowTitle("Nettoyage local")
         self.resize(980, 640)
         layout = QVBoxLayout(self)
@@ -352,7 +353,14 @@ class CleanupDialog(_TaskDialog):
         layout.addWidget(_label(
             "Cochez ce que vous voulez écarter du projet. Les éléments vont d'abord en quarantaine, "
             "d'où vous pouvez les restaurer. L'espace disque n'est libéré qu'à la suppression.", "subtitle"))
+        if operation:
+            layout.addWidget(_label("Sans dépôt Git, diagnostic limité sous Windows aux anciens caches Python reconnus "
+                                    "dans le dossier sélectionné. Aucun fichier personnel ni doublon traité ; "
+                                    "la suppression définitive de ces caches est interdite. "
+                                    "Ne rien proposer ne signifie pas que le dossier est sain.", "subtitle"))
         self.unknown = QCheckBox("Afficher aussi les éléments à l'usage inconnu et les éléments protégés")
+        if operation:
+            self.unknown.setToolTip("Inventaire étendu seulement pour les dossiers suivis dans Git.")
         self.unknown.toggled.connect(self._show)
         layout.addWidget(self.unknown)
         self.found = _tree(["Élément", "Taille", "Modifié", "Nature", "Risque"], [330, 80, 90, 290])
@@ -393,7 +401,7 @@ class CleanupDialog(_TaskDialog):
                 self.status.setText(note)
 
         self._run("Lecture du dossier, sans rien modifier…",
-                  lambda: self._service.scan_local(self._root), done)
+                  lambda: self._service.scan_local(self._root, **({"operation": True} if self._operation else {})), done)
 
     def _show(self, *_args) -> None:
         from cleanup import PROTECTED, REBUILD
@@ -431,7 +439,11 @@ class CleanupDialog(_TaskDialog):
         self.isolate_btn.setEnabled(idle and bool(self._chosen()))
         held = idle and bool(self.held.selectedItems())
         self.restore_btn.setEnabled(held)
-        self.delete_btn.setEnabled(held)
+        from cleanup import LOCAL_CACHE
+        record = self.held.selectedItems()[0].data(0, DATA) if held else {}
+        local_cache = record.get("mode") == LOCAL_CACHE
+        self.delete_btn.setEnabled(held and not local_cache)
+        self.delete_btn.setToolTip("Cache d’opération sans Git : restauration uniquement." if local_cache else "")
 
     def _enable(self, enabled: bool) -> None:
         super()._enable(enabled)
@@ -448,7 +460,9 @@ class CleanupDialog(_TaskDialog):
         shown = self.found.topLevelItemCount()
         self.status.setText(
             f"{len(chosen)} sélectionné(s), {size_text(sum(i['size'] or 0 for i in chosen))}" if chosen
-            else f"{shown} élément(s), rien de sélectionné" if shown else "Rien à nettoyer sans risque.")
+            else f"{shown} élément(s), rien de sélectionné" if shown else
+            "Aucun élément proposé par cette lecture limitée ; ce n’est pas un bilan complet." if self._operation else
+            "Rien à nettoyer sans risque.")
 
     def _isolate(self) -> None:
         from cleanup import CHECK
@@ -481,7 +495,8 @@ class CleanupDialog(_TaskDialog):
             self._scan(note)
 
         self._run("Nouvelle vérification puis déplacement…",
-                  lambda: self._service.quarantine.isolate(self._root, chosen), done)
+                  lambda: self._service.quarantine.isolate(self._root, chosen,
+                      **({"operation": True} if self._operation else {})), done)
 
     def _show_held(self) -> None:
         from workspace import size_text
@@ -517,6 +532,10 @@ class CleanupDialog(_TaskDialog):
         if not self._context_ok():
             return
         record = self._held_choice()
+        from cleanup import LOCAL_CACHE
+        if record is not None and record.get("mode") == LOCAL_CACHE:
+            self.status.setText("Suppression définitive interdite pour ce cache. Vous pouvez le restaurer.")
+            return
         if record is None or QMessageBox.warning(
                 self, "Suppression définitive",
                 f"Supprimer définitivement « {record['name']} » ? Il ne pourra plus être récupéré.",

@@ -2503,10 +2503,10 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
 
         return Quarantine(self.data_dir / "quarantaine")
 
-    def scan_local(self, root: str) -> list[dict]:
+    def scan_local(self, root: str, *, operation: bool = False) -> list[dict]:
         from cleanup import scan
 
-        return scan(root)
+        return scan(root, operation=operation)
 
     # ------------------------------------------------- outils du catalogue
 
