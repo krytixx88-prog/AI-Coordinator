@@ -172,6 +172,7 @@ def test_real_assertion_survives_independent_probe_and_unverified_result_is_lock
     result=orchestrator.run_commands(tmp_path,[(argv,None)],threading.Event(),box=box)[0]
     assert result['status']=='failed' and set(result['failed'])=={BLOCKED_NODE,ASSERTION_NODE}
     assert len(calls)==2 and all(sid=='same-box' for _,sid in calls)
+    assert calls[1][0][1:5]==('-I','-B','-c',orchestrator.GIT_INIT_PROBE)
     assert result.get('git_setup_blocked',[])==([BLOCKED_NODE] if confirmed else [])
     engine=orchestrator.Orchestrator.__new__(orchestrator.Orchestrator)
     engine._tell_apart({},result,argv,{},None,None)

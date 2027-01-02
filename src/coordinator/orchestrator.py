@@ -568,7 +568,7 @@ def run_commands(folder, planned, stop_event, watch=None, limit=TEST_TIMEOUT_S, 
             try:
                 if guard:
                     guard(argv, tool)  # the approved test still authorises its confined diagnostic
-                probe, env = box.command([argv[0], '-c', GIT_INIT_PROBE])
+                probe, env = box.command([argv[0], '-I', '-B', '-c', GIT_INIT_PROBE])
                 evidence = run_allowlisted_command(
                     CommandSpec(id=f'verification-{index + 1}-git-capability', argv=tuple(probe), timeout_s=20, env_extra=tuple(env.items())),
                     repo_path=box.copy, stop_event=stop_event, max_output_bytes=12000, container=box.sid)

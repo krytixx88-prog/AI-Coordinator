@@ -87,9 +87,16 @@ def partition_complement(head: Sequence[str], original: Sequence[str],
 _GIT_INIT_WALL = re.compile(r"cannot lock ref 'HEAD': unable to create directory for [^\r\n]+/\.git/HEAD(?:\r?\n|$)")
 _GIT_SETUP_SECTION = re.compile(r'^-+ Git fixture diagnostic \(JSON\) -+\s*$', re.M)
 _GIT_PROBE_PREFIX = 'AIC_GIT_INIT_PROBE_JSON '
-GIT_INIT_PROBE = """import json,subprocess,tempfile
+GIT_INIT_PROBE = """import json,os,subprocess,tempfile
+if any(os.path.isfile(name) for name in ('git.exe','git.cmd','git.bat','git.com')):
+    raise SystemExit(2)
+# Do not discover a project-supplied executable through the current directory.
+git=next((os.path.join(d,'git.exe') for d in os.environ.get('PATH','').split(os.pathsep)
+          if os.path.isabs(d) and os.path.isfile(os.path.join(d,'git.exe'))),None)
+if not git:
+    raise SystemExit(2)
 with tempfile.TemporaryDirectory(prefix='aic-git-capability-') as directory:
-    done=subprocess.run(['git','-C',directory,'init'],capture_output=True,timeout=10)
+    done=subprocess.run([git,'-C',directory,'init'],capture_output=True,timeout=10)
     print('AIC_GIT_INIT_PROBE_JSON '+json.dumps({'rc':done.returncode,'stderr':done.stderr.decode('utf-8','replace')},ensure_ascii=True))
 """
 
