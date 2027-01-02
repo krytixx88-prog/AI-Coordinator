@@ -1,6 +1,6 @@
 # Suivi opérationnel
 
-**Dernière référence publiée vérifiée :** `7aae685` sur `developpement`, depuis la convergence `040b87c` (31 branches secondaires intégrées ou réconciliées puis retirées ; `main` inchangée). G1 : 70 tests techniques sur `71d5f09`, chaîne réelle encore à prouver. Suite lancée depuis la version d'essai `bfc5b0d` dans son enceinte : 1 984 réussites, 291 échecs, 613 erreurs, 13 exclusions, droits signalés ; diagnostic à établir, pas de qualification globale de la version actuelle. Les résultats anciens restent datés dans VALIDATION_V1.
+**Dernière référence publiée vérifiée :** `a710384` sur `developpement`, depuis la convergence `040b87c` (31 branches secondaires intégrées ou réconciliées puis retirées ; `main` inchangée). G1 : 70 tests techniques sur `71d5f09`, chaîne réelle encore à prouver. Suite lancée depuis la version d'essai `bfc5b0d` dans son enceinte : 1 984 réussites, 291 échecs, 613 erreurs, 13 exclusions, droits signalés ; diagnostic à établir, pas de qualification globale de la version actuelle. Les résultats anciens restent datés dans VALIDATION_V1.
 
 **Dernière base complète qualifiée techniquement (historique) :** candidat commun `441fede3269cb3baea0f1148492600936d1bd1d6` (fusion `d4e7675`, référentiel `877768f`, réparation du banc). Suite Windows : 2 865 réussis, 3 exclusions liées aux liens symboliques, 9 sous-tests réussis, 2 868 identifiants distincts ; zéro échec. Les nouveaux ajustements UX ne sont pas encore qualifiés. RC10 reste installée séparément ; aucune publication ni installation nouvelle.
 
@@ -11,7 +11,7 @@
 | Ordre | Travail | Condition pour clôturer |
 |---|---|---|
 | 1 | G1/G2 : travailler depuis le vrai dépôt `developpement` | Version source et profil préservés ; vrai projet sélectionné, structure métier compréhensible ; diagnostic d'échec des tests dans l'enceinte identifié et corrigé sur preuve. |
-| 2 | G1 : enchaîner des corrections utiles, par capacités G1.1–G1.8 ([ROADMAP](docs/ROADMAP.md)) | Deux missions réelles faites (`b756b74`, `ab1ac76`), avec réserves acceptées par intervention : reste un seul accord sans réserve manuelle, contrôle indépendant concluant (diagnostic des 337 échecs/erreurs en enceinte), publication automatique autorisée (preuve GitHub depuis application `9c8449d`, après validation superviseur) et contrôle approfondi automatique (non prouvé), puis mission sans Claude/Codex (exigence conservée, non prioritaire). |
+| 2 | G1 : enchaîner des corrections utiles, par capacités G1.1–G1.8 ([ROADMAP](docs/ROADMAP.md)) | Deux missions réelles faites (`b756b74`, `ab1ac76`), avec réserves acceptées par intervention : reste un seul accord sans réserve manuelle, contrôle indépendant concluant (diagnostic des 337 échecs/erreurs en enceinte), publication automatique autorisée (preuve GitHub depuis application `9c8449d`, après validation superviseur) et contrôle approfondi automatique (implémenté et testé, preuve réelle restante), puis mission sans Claude/Codex (exigence conservée, non prioritaire). |
 | 3 | G3 : apprendre des corrections | Rappel mesuré sur une mission suivante, contexte valide et invalidation vérifiés. |
 | 4 | G2/G4 : qualification technique et ergonomie de la version unique | S4 mesuré sur le PC, contrôles adaptés, relais Ollama/MXC empaqueté, interface utilisable ; une suite complète au jalon. |
 | 5 | G5 : deux parcours réels Q-A à Q-I | 0/2 à ce jour. FICSIT AI prioritaire puis second objectif pertinent ; Skali ensuite. |
@@ -26,6 +26,9 @@
 - Maintenir une synthèse courte ici et rattacher chaque nouveau résultat à la révision, aux preuves et au lot. Ne pas recopier le cahier des charges, le plan ou le détail des preuves. La voix et le futur dialogue relèvent de J1, sans deuxième moteur.
 
 ## Derniers résultats acquis — pas le verdict de la fusion
+
+- `5f1ac8c` contrôle avancé niveau3 exact distinct du niveau standard (286+26 tests) ; `a710384` opt-in automatique sans frais (20+13+31+42 contrôles et chaîne 3 missions simulées). Mesure S4 Win11 dd69ff7 : 79 identifiants identiques, 6 passages, gain médian total 3 %, pas de suite globale. Portable `7aae685` smoke complet, relais Ollama/MXC non prouvé (accord visuel expiré). Cadrage réel local `499afb0b` : deux sources exactes, 4 lots d'extraction, synthèse hors budget, aucun lancement. Voir VALIDATION_V1 ; aucune qualification G1/G3/G5 complète.
+
 
 - `0fb6e19` contrôle approfondi programmé épinglé/révocable et niveau avancé imposé ; 2 tests moteur + contrôles natifs/Qt/persistance. `7aae685` D66 collecte exacte de deux sources explicites par lots (141 + 6 tests), aucun plan si incomplet. Reste preuve d'appel avancé indépendant, opt-in objectif et essai Qwen réel. Voir VALIDATION_V1.
 

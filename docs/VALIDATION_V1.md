@@ -1611,3 +1611,63 @@ Aucun de ces essais ne remplace la recette globale du produit.
   deux fichiers reste à faire ; pas de qualification déclarée.
 - Publications normales vérifiées sur `developpement`, `main`
   inchangée, Gitleaks sans alerte, aucun appel IA de ces lots.
+
+
+## G1.7, S4 et portable exact - opt-in, preuve individuelle et limites réelles (02/01/2027 02 h 07)
+
+- `5f1ac8cc09bd95a7554676e47e327bebf3e134b0` : une preuve de
+  contrôle avancé requiert le SHA exact, une étape de revue achevée
+  au niveau 3 effectif (même agent), auteur distinct de tous les
+  auteurs de parties et corrections, aucun contrôle borné ou
+  origine adoptée inconnue. Un avis indépendant de niveau standard
+  reste valide comme tel ; aucune preuve historique réécrite.
+  286 tests natifs Win11 et 26 contrôles finaux ciblés réussis.
+- `a71038410939b1415f06f08c42d934db34721180` : opt-in non coché
+  au cadrage, périmètre mission ou seules missions annoncées,
+  fournisseurs autorisés figés, coût supplémentaire inconnu ou
+  crédits payants refusés, une révision et ticket révocables,
+  attente explicite avant enchaînement. Aucun ajout au projet,
+  acceptation de réserve ou publication forcés. 20 tests service
+  et moteur, 13 Qt (dont trois choix persistés jusqu'à SQLite),
+  31 voisins UI, 42 tests enchaînement/opt-in et scénario moteur
+  de trois missions synthétiques avec un accord (16,32 s).
+  Le contrôle avancé de la première mission a été réalisé par un
+  agent simulé distinct ; les suivantes n'ont pas payé une seconde
+  revue avancée déjà prouvée. Aucune inférence avancée réelle
+  indépendante n'est revendiquée.
+- Mesure S4 sur `dd69ff70fd988fb0aa269207da944d3511e1c0f2` :
+  Win11 AppContainer, 6 passages (3 série/3 parallèle, 4 groupes),
+  79 identifiants strictement identiques, 78 réussites et une
+  exclusion liée aux liens symboliques Windows à chaque passage.
+  Zéro différence individuelle ou instabilité. Temps total en s
+  (ouverture, copie, préparation, fermeture inclus) : série
+  5,234 / 4,656 / 4,515 ; parallèle 4,688 / 4,516 / 4,500.
+  Médianes 4,656 → 4,516, gain 0,140 s (3,01 %), trop faible
+  pour généraliser le parallélisme aux petits lots ; la charge
+  CPU parallèle est plus élevée (11,8/11,5/15,5 % contre
+  9,4/9,8/13,9 % en série). Préparation clone 0,813 s,
+  expérience 31,109 s échantillonnage compris. Clone/enceintes
+  temporaires retirés. Rapport local
+  `.local/recettes/mesure-s4-dd69ff7-20270102.json`, SHA256
+  928b1dd53c6ec0df6af1f48fd871e14f2ca11770f8f6523bb7ac3fb1d2d021f2.
+  Ce petit lot n'est ni une suite globale ni une preuve MXC.
+- Portable exact `7aae685` : fabrication 48,29 s, 251 fichiers,
+  123 162 487 octets, SHA256 EXE
+  d2438371c55b5b1e57713e148f8260eeb0940abcb095934df4b4ca2b73adcf7e,
+  démarrage tableau de bord 1,61 s, fermeture normale rc0,
+  trois bases SQLite intègres, profil fictif et données préservées.
+  Le modèle local qwen3:8b installé a été identifié sans proxy
+  ni téléchargement. L'accès visuel nécessaire au clic de consentement
+  du banc portable a expiré après 301,8 s : aucun clic ni appel
+  Ollama/MXC lancé. Le véritable relais empaqueté reste non prouvé.
+- Cadrage local réel `499afb0b` sur `a710384` : 65,1 s,
+  les deux sources code/test nommées sont présentes au SHA exact,
+  aucun manque de source, quatre lots d'extraction bornés. La
+  consolidation locale déterministe reste hors budget de synthèse :
+  aucun lot exécutable ni étape, donc aucune confirmation. Le
+  correctif de collecte est prouvé en réel, la synthèse exploitable
+  du modèle local ne l'est pas. Le contre-exemple produit tableau
+  donne six résultats erronés sur huit oracles indépendants ; deux
+  résultats (casse unique et deux expressions incluses) sont justes.
+  Prochaine étape : cadrage complet via agent autorisé sans frais,
+  puis preuve avant/après, aucune intégration d'un résultat réservé.
