@@ -106,3 +106,180 @@ def test_failed_publication_is_separate_from_successful_integration(mission):
     assert head(case, bare) == before
     assert service.publication_status(run)["status"] == "failed"
     assert "réseau indisponible" in service.synthese(run)["suite"]
+
+
+@pytest.fixture
+def other_mission(mission):
+    """Deuxième fiche synthétique dans les vrais registres du profil de recette."""
+    case, service, view, run, _ = mission
+    payload = {field: [] for field in service.store.FRAMING_FIELDS}
+    payload.update(objective="Autre mission", acceptance=["Autre critere"])
+    fid = service.store.add_framing(run["project_id"], "Autre mission", payload)
+    service.store.decide_framing(fid, "approved", "Moi", "ok")
+    data = {**run, "id": "autre-mission-test", "framing_id": fid, "title": "Autre mission",
+            "branch": "aic/autre", "message": "Autre resultat", "report": ""}
+    data = {k: json.dumps(v) if k in service.runs.JSON and v is not None else v for k,v in data.items()}
+    service.runs.create(data, [])
+    view.recharger()
+    case.attendre(lambda: not view._trust_runner.busy())
+    return service.runs.run(data["id"])
+
+
+def test_accord_integration_refuse_si_selection_change(mission, other_mission):
+    case, service, view, run, bare = mission
+    before = head(case, bare)
+    def changer(*_):
+        view.ouvrir(other_mission["id"])
+        return True
+    with patch.object(view, "_demander", side_effect=changer), \
+            patch.object(service, "integrate_and_publish") as integrate:
+        view.buttons["integrate"].click()
+    integrate.assert_not_called()
+    assert view._run_id == other_mission["id"] and head(case, bare) == before
+    assert not service.engine.integrated(run["id"])
+
+
+def test_accord_integration_refuse_si_revision_change(mission):
+    case, service, view, run, bare = mission
+    before = head(case, bare)
+    def changer(*_):
+        service.runs.update_run(run["id"], head_sha=run["base_sha"])
+        return True
+    with patch.object(view, "_demander", side_effect=changer), \
+            patch.object(service, "integrate_and_publish") as integrate:
+        view.buttons["integrate"].click()
+    integrate.assert_not_called()
+    assert head(case, bare) == before
+
+
+def test_consentement_publication_ne_signe_pas_apres_changement_mission(mission, other_mission):
+    case, service, view, run, bare = mission
+    before = head(case, bare)
+    def changer(*_):
+        view.ouvrir(other_mission["id"])
+        return True
+    with patch.object(view, "_demander", side_effect=changer), \
+            patch.object(service, "choose_auto_publication", wraps=service.choose_auto_publication) as choose:
+        view.publication_choice.click()
+        case.attendre(lambda: not view._deep_runner.busy())
+    choose.assert_not_called()
+    assert not service.auto_publication_enabled(run["id"]) and head(case, bare) == before
+
+
+def test_resultat_async_publication_reste_sur_sa_mission(mission, other_mission):
+    import threading
+    case, service, view, run, bare = mission
+    ident = run["id"]
+    service.choose_auto_publication(ident, service.publication_offer(ident))
+    done, release = threading.Event(), threading.Event()
+    real = service.integrate_and_publish
+    def operation(run_id):
+        result = real(run_id)
+        done.set()
+        assert release.wait(20)
+        return result
+    with patch.object(service, "integrate_and_publish", side_effect=operation), \
+            patch.object(view, "_demander", return_value=True):
+        try:
+            view.buttons["integrate"].click()
+            case.attendre(done.is_set)
+            view.ouvrir(other_mission["id"])
+            assert not view.deep_text.text()
+        finally:
+            release.set()
+            case.attendre(lambda: not view._deep_runner.busy())
+    assert view._run_id == other_mission["id"] and not view.deep_text.text()
+    assert service.publication_status(run)["status"] == "published" and head(case,bare) == run["head_sha"]
+    assert service.publication_status(other_mission) is None
+    view.ouvrir(ident)
+    assert "Publi\u00e9 apr\u00e8s int\u00e9gration" in view.publication_text.text()
+
+
+def test_offre_envoi_et_controle_obsolete_ne_modifie_pas_autre_fiche(mission, other_mission):
+    from types import SimpleNamespace
+    _, service, view, run, _ = mission
+    view.ouvrir(other_mission["id"])
+    view.deep_text.setText("Message de la seconde fiche")
+    with patch.object(view, "_demander", return_value=True) as ask, \
+            patch.object(service.engine, "carried_text", return_value=""), \
+            patch.object(view, "controler") as control:
+        view._envoyer(run["id"], {})
+        assert view.deep_text.text() == "Message de la seconde fiche"
+        view._proposer_controle(run["id"], [SimpleNamespace(label="Autre IA")], "", None)
+    ask.assert_not_called(); control.assert_not_called()
+    assert view.deep_text.text() == "Message de la seconde fiche"
+
+
+def test_arret_modal_ne_cible_pas_la_nouvelle_mission(mission, other_mission):
+    _, service, view, run, _ = mission
+    def changer(*_):
+        view.ouvrir(other_mission["id"])
+        return True
+    with patch.object(view, "_demander", side_effect=changer), patch.object(service, "stop") as stop:
+        view._arreter()
+    stop.assert_not_called()
+
+
+def test_accord_integration_refuse_si_projet_change_avant_actualisation(mission):
+    case, service, view, run, bare = mission
+    before = head(case, bare)
+    other = case.tmp / "autre-projet"
+    other.mkdir()
+    def changer(*_):
+        case.vm.add_project(name="Autre projet", root_path=str(other))
+        # The active project can change before Missions has received its refresh.
+        assert view._run_id == run["id"]
+        return True
+    with patch.object(view, "_demander", side_effect=changer), \
+            patch.object(service, "integrate_and_publish") as integrate:
+        view.buttons["integrate"].click()
+    integrate.assert_not_called()
+    assert head(case, bare) == before
+
+
+def test_modales_de_commande_et_relecture_ne_survivent_pas_au_changement(mission, other_mission):
+    from types import SimpleNamespace
+    from PySide6.QtWidgets import QInputDialog
+    _, service, view, run, _ = mission
+    ident = run["id"]
+    def changer(*_):
+        view.ouvrir(other_mission["id"])
+        return True
+    with patch.object(QInputDialog, "getText", side_effect=lambda *a: ("autre commande", changer())), \
+            patch.object(service, "change_commands") as commands:
+        view._modifier_tests()
+    commands.assert_not_called()
+    view.ouvrir(ident)
+    with patch.object(view, "_demander", side_effect=changer), patch.object(view, "controler") as control:
+        view._proposer_controle(ident, [SimpleNamespace(label="Autre IA")], "", None)
+    control.assert_not_called()
+    view.ouvrir(ident)
+    with patch.object(view, "_demander", side_effect=changer), patch.object(service, "plan_control") as plan:
+        view._annuler_controle()
+    plan.assert_not_called()
+
+
+def test_controle_deja_autorise_ne_change_pas_la_mission_affichee(mission, other_mission):
+    case, service, view, run, _ = mission
+    view.ouvrir(other_mission["id"])
+    view.deep_text.setText("Message de la seconde fiche")
+    with patch.object(service, "run_control", return_value=True) as control:
+        view.controler(run["id"])
+        case.attendre(lambda: not view._deep_runner.busy())
+    assert control.call_count == 1 and control.call_args.args[0] == run["id"]
+    assert view._run_id == other_mission["id"]
+    assert view.deep_text.text() == "Message de la seconde fiche"
+
+
+def test_message_publication_obsolete_sur_revision_changee_ne_devient_pas_preuve(mission):
+    case, service, view, run, _ = mission
+    ident = run["id"]
+    scope = view._selection_scope()
+    service.choose_auto_publication(ident, service.publication_offer(ident))
+    published = service.integrate_and_publish(ident)
+    assert published["status"] == "published"
+    assert service.publication_status(run) == published
+    service.runs.update_run(ident, head_sha=run["base_sha"])
+    view._publication_finished(scope, published)
+    assert not view.deep_text.text()
+    assert service.publication_status(service.runs.run(ident)) is None

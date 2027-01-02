@@ -497,6 +497,7 @@ class MissionsView(QWidget):
         self.diagnostic.body_layout.addWidget(self.buttons["commands"], 0, Qt.AlignmentFlag.AlignLeft)
         self.more.body_layout.addWidget(self.diagnostic)
         self._shown = None
+        self._visible_scope = None
         self.empty = label("Aucune mission pour ce projet. Décrivez votre demande dans Projet, "
                            "puis confirmez la proposition.", "subtitle")
         layout.addWidget(self.empty)
@@ -548,6 +549,10 @@ class MissionsView(QWidget):
         self.choice.setVisible(len(listed) > 1)
         self._historique(closed)
         shown = self._run_id is not None
+        scope = self._selection_scope()
+        if scope != self._visible_scope:
+            self.deep_text.setText("")
+            self._visible_scope = scope
         if not shown:
             self.voice_summary.set_summary(None, '')
         self.heading.setText(project.name if project else "Aucun projet")
@@ -618,6 +623,7 @@ class MissionsView(QWidget):
     def _choisir(self, index: int) -> None:
         self._run_id = self.choice.itemData(index)
         self._trust = None
+        self._visible_scope = self._selection_scope()
         self.deep_text.setText("")
         self._tick()
 
@@ -970,6 +976,41 @@ class MissionsView(QWidget):
             return False
         return True
 
+    def _selection_scope(self, run_id=None, *, revision=False):
+        """The active project and the selected mission; an agreement also pins its revision."""
+        run_id = self._run_id if run_id is None else run_id
+        project = self._vm.get_active_project()
+        if not run_id or run_id != self._run_id or project is None:
+            return None
+        scope = (project.project_id, project.coordination_id, project.root_path, run_id)
+        if revision:
+            try:
+                run = self._vm.coordination.runs.run(run_id)
+            except ValueError:
+                return None
+            if run["project_id"] != project.coordination_id:
+                return None
+            scope += (run["head_sha"], run["state"], project.lifecycle_state)
+        return scope
+
+    def _still_current(self, context, *, notify=False) -> bool:
+        if context is not None and context == self._selection_scope(revision=True):
+            return True
+        if notify:
+            status_bar = getattr(self.window(), "statusBar", None)
+            if status_bar is not None:
+                status_bar().showMessage("Mission ou version changée : aucun accord n'a été appliqué.", 6000)
+        return False
+
+    def _finish_deep(self, scope, text="") -> None:
+        """An authorised background action may finish elsewhere; never show it on a different fiche."""
+        if scope is not None and scope == self._selection_scope():
+            self._trust = None
+            self.recharger()
+            if scope == self._selection_scope():
+                self.deep_text.setText(text)
+        self._tick()  # the selected mission's own status and enablement
+
     def _agir(self, action) -> bool:
         if not self._can_change_mission():
             return False
@@ -983,22 +1024,30 @@ class MissionsView(QWidget):
         return True
 
     def _reprendre(self) -> None:
-        service = self._vm.coordination
-        if service.runs.run(self._run_id)["state"] == "attention" and not self._demander(
-                "Reprendre la mission", service.cout_reprise(self._run_id) + " La mission s'arrêtera ensuite d'elle-même, réussie ou non. Continuer ?"):
+        service, run_id = self._vm.coordination, self._run_id
+        context = self._selection_scope(revision=True)
+        if not context:
             return
-        self._agir(lambda: self._vm.coordination.start(self._run_id))
+        if service.runs.run(run_id)["state"] == "attention" and not self._demander(
+                "Reprendre la mission", service.cout_reprise(run_id) + " La mission s'arrêtera ensuite d'elle-même, réussie ou non. Continuer ?"):
+            return
+        if self._still_current(context, notify=True):
+            self._agir(lambda: service.start(run_id))
 
     def _reprise_manuelle(self) -> None:
         self._agir(lambda: self._vm.coordination.set_auto_resume(self._run_id, False))
 
     def _modifier_tests(self) -> None:
+        service, run_id = self._vm.coordination, self._run_id
+        context = self._selection_scope(revision=True)
+        if not context:
+            return
         text, ok = QInputDialog.getText(
             self, "Remplacer la commande de tests", "Commande exécutée sur une copie du projet "
             "(vide : aucun test). La mission reprendra ensuite.", QLineEdit.EchoMode.Normal,
-            self._vm.coordination.run_commands(self._run_id))
-        if ok:
-            self._agir(lambda: self._vm.coordination.change_commands(self._run_id, text))
+            service.run_commands(run_id))
+        if ok and self._still_current(context, notify=True):
+            self._agir(lambda: service.change_commands(run_id, text))
 
     def _arreter_suite(self) -> None:
         self._agir(lambda: self._vm.coordination.arreter_suite(self._run_id))
@@ -1007,16 +1056,21 @@ class MissionsView(QWidget):
         self._vm.coordination.suspend(self._run_id)
 
     def _arreter(self) -> None:
-        if self._demander("Arrêter la mission", "Arrêter définitivement cette mission ? "
-                          "Votre projet reste inchangé."):
-            self._agir(lambda: self._vm.coordination.stop(self._run_id))
+        service, run_id = self._vm.coordination, self._run_id
+        context = self._selection_scope(revision=True)
+        if context and self._demander("Arrêter la mission", "Arrêter définitivement cette mission ? "
+                                      "Votre projet reste inchangé.") and self._still_current(context, notify=True):
+            self._agir(lambda: service.stop(run_id))
 
     def _forcer(self) -> None:
-        service = self._vm.coordination
-        found = service.decision(service.runs.run(self._run_id))
+        service, run_id = self._vm.coordination, self._run_id
+        context = self._selection_scope(revision=True)
+        if not context:
+            return
+        found = service.decision(service.runs.run(run_id))
         suite = next(c[4] for c in found["choix"] if c[0] == "force")
-        if self._demander("Livrer malgré les réserves", self._enoncer(found["reserves"]) + suite + " Livrer ?", self._en_entier(found["reserves"])):
-            self._agir(lambda: service.engine.deliver_anyway(self._run_id, found["reserves"]))
+        if self._demander("Livrer malgré les réserves", self._enoncer(found["reserves"]) + suite + " Livrer ?", self._en_entier(found["reserves"])) and self._still_current(context, notify=True):
+            self._agir(lambda: service.engine.deliver_anyway(run_id, found["reserves"]))
 
     def _enoncer(self, reserves: list[str]) -> str:
         """Chaque réserve acceptée, par son effet ; son texte exact est dans les détails de la même fenêtre."""
@@ -1029,27 +1083,37 @@ class MissionsView(QWidget):
         return "\n\n".join(reserves)
 
     def _accord(self, title: str, question: str) -> bool:
-        """Un seul accord, qui montre aussi les réserves pas encore acceptées, puis les note. Aucune protection n'est levée."""
+        """Acceptance is specific to the displayed mission, revision and reserves."""
         service, run_id = self._vm.coordination, self._run_id
+        context = self._selection_scope(revision=True)
+        if not context:
+            return False
         reserves = service.engine.awaited(run_id)
         if not self._demander(title, self._enoncer(reserves) + question, self._en_entier(reserves)):
+            return False
+        if not self._still_current(context, notify=True) or not self._can_change_mission(run_id):
             return False
         if not reserves:
             return True
         done = self._agir(lambda: service.engine.accept_reserves(run_id, reserves))
         self._trust = None
-        return done
+        return done and self._still_current(context, notify=True)
 
     def _publication_choice(self) -> None:
         if not self._can_change_mission():
             return
         service, run_id = self._vm.coordination, self._run_id
+        context = self._selection_scope(revision=True)
+        if not context:
+            return
+        scope = context[:4]
         if service.auto_publication_enabled(run_id):
             self._agir(lambda: service.choose_auto_publication(run_id))
             return
 
         def confirmer(offer):
-            if self._run_id != run_id or not self._can_change_mission(run_id):
+            if not self._still_current(context) or not self._can_change_mission(run_id):
+                self._tick()
                 return
             if self._demander("Autoriser la publication automatique",
                               f"Après une intégration que vous avez validée, envoyer automatiquement la révision "
@@ -1057,56 +1121,61 @@ class MissionsView(QWidget):
                               "Les personnes ayant accès au dépôt la verront. Cet accord reste valable "
                               "uniquement pour ce projet et cette destination, et peut être révoqué ici. "
                               "Aucune branche stable ni demande de fusion n'est publiée automatiquement."):
-                self._agir(lambda: service.choose_auto_publication(run_id, offer))
+                if self._still_current(context, notify=True):
+                    self._agir(lambda: service.choose_auto_publication(run_id, offer))
             self._tick()  # a refusal also restores the choice immediately
 
-        def echec(message):
-            self.deep_text.setText(message)
-            self._tick()
-
-        self._deep_runner.start(lambda: service.publication_offer(run_id), confirmer, echec)
+        self._deep_runner.start(lambda: service.publication_offer(run_id), confirmer,
+                                lambda message: self._finish_deep(scope, message))
         self._tick()
 
     def _publication_retry(self) -> None:
         if not self._can_change_mission():
             return
         service, run_id = self._vm.coordination, self._run_id
-        if not service.engine.integrated(run_id):
+        scope = self._selection_scope()
+        if not scope or not service.engine.integrated(run_id):
             return
         self.deep_text.setText("Publication de la révision intégrée…")
         self._deep_runner.start(lambda: service.publish_after_integration(run_id),
-                                self._publication_finished, self.deep_text.setText)
+                                lambda result: self._publication_finished(scope, result),
+                                lambda message: self._finish_deep(scope, message))
         self._tick()
 
-    def _publication_finished(self, result) -> None:
-        self._trust = None
-        self.recharger()
-        self.deep_text.setText(result["message"] if result and result["status"] != "disabled" else "")
+    def _publication_finished(self, scope, result) -> None:
+        # The service records the result against the exact integrated revision.
+        # Re-read that proof rather than echoing a success for an older revision.
+        message = ""
+        if scope is not None and scope == self._selection_scope() and result and result["status"] != "disabled":
+            service = self._vm.coordination
+            if service.publication_status(service.runs.run(scope[3])) == result:
+                message = result["message"]
+        self._finish_deep(scope, message)
 
     def _integrer(self) -> None:
         if not self._can_change_mission():
             return
         from orchestrator import STABLE, Control
 
-        engine, run_id = self._vm.coordination.engine, self._run_id
-        run = self._vm.coordination.runs.run(run_id)
-        if apart(lambda: engine.evolved(run_id)):
+        service, run_id = self._vm.coordination, self._run_id
+        engine, run = service.engine, service.runs.run(run_id)
+        context = self._selection_scope(revision=True)
+        scope = self._selection_scope()
+        if context is None:
+            return
+        evolved = apart(lambda: engine.evolved(run_id))
+        if not self._still_current(context, notify=True):
+            return
+        if evolved:
             if not self._accord("Réunir puis intégrer", "Votre projet a changé depuis cette mission. Réunir les deux sur une copie, relancer "
                                 "les tests, puis intégrer seulement si tout passe ? Aucune IA n'est appelée."):
                 return
             control = self._deep_control = Control()
 
-            def fini(_result: object) -> None:
-                self.deep_text.setText("")
-                self._trust = None
-                self.recharger()      # l'écran dit lui-même « Intégrée à votre projet »
-
-            def echec(message: str) -> None:
-                self._trust = None
-                self.deep_text.setText(message)
-                self.recharger()
             self.deep_text.setText("Réunion avec vos changements récents, puis tests sur une copie.")
-            self._deep_runner.start(lambda: (engine.reconcile(run_id, control), self._vm.coordination.integrate_and_publish(run_id)), fini, echec)
+            self._deep_runner.start(lambda: (engine.reconcile(run_id, control), service.integrate_and_publish(run_id)),
+                                    lambda result: self._publication_finished(scope, result[1]),
+                                    lambda message: self._finish_deep(scope, message))
             self._tick()
             return
         stable = " C'est sa branche stable, celle qui sert de référence." if STABLE.fullmatch(run["base_branch"]) else ""
@@ -1116,7 +1185,8 @@ class MissionsView(QWidget):
             if service.auto_publication_enabled(run_id):
                 self.deep_text.setText("Intégration, puis publication de la révision contrôlée.")
                 self._deep_runner.start(lambda: service.integrate_and_publish(run_id),
-                                        self._publication_finished, self.deep_text.setText)
+                                        lambda result: self._publication_finished(scope, result),
+                                        lambda message: self._finish_deep(scope, message))
                 self._tick()
             else:
                 self._agir(lambda: apart(lambda: service.integrate_and_publish(run_id)))
@@ -1126,13 +1196,20 @@ class MissionsView(QWidget):
         if not self._can_change_mission():
             return
         engine, run_id = self._vm.coordination.engine, self._run_id
-        self.deep_text.setText("Comparaison avec le dépôt distant.")
-        self._deep_runner.start(lambda: engine.carried(run_id), lambda also: self._envoyer(run_id, also), self.deep_text.setText)
+        context = self._selection_scope(revision=True)
+        if not context:
+            return
+        self.deep_text.setText("Comparaison avec le dép\u00f4t distant.")
+        self._deep_runner.start(lambda: engine.carried(run_id), lambda also: self._envoyer(run_id, also, context),
+                                lambda message: self._finish_deep(context[:4], message))
         self._tick()
 
-    def _envoyer(self, run_id: str, also: dict) -> None:
-        if not self._can_change_mission(run_id):
+    def _envoyer(self, run_id: str, also: dict, context=None) -> None:
+        context = context or self._selection_scope(run_id, revision=True)
+        if not self._still_current(context) or not self._can_change_mission(run_id):
+            self._tick()
             return
+        scope = context[:4]
         engine = self._vm.coordination.engine
         run = self._vm.coordination.runs.run(run_id)
         self.deep_text.setText("")
@@ -1142,15 +1219,10 @@ class MissionsView(QWidget):
                               + (f"\n\nAttention : {plus}" if plus else "") + self._vm.coordination.mise_en_garde(run)):
             return
 
-        def fini(message: object) -> None:
-            self.recharger()
-            self.deep_text.setText(str(message))
-
-        def echec(message: str) -> None:
-            self.recharger()
-            self.deep_text.setText(message)
-        self.deep_text.setText("Envoi au dépôt distant.")
-        self._deep_runner.start(lambda: engine.publish(run_id, also), fini, echec)
+        self.deep_text.setText("Envoi au dép\u00f4t distant.")
+        self._deep_runner.start(lambda: engine.publish(run_id, also),
+                                lambda message: self._finish_deep(scope, str(message)),
+                                lambda message: self._finish_deep(scope, message))
         self._tick()
 
     def shutdown(self) -> bool:
@@ -1163,20 +1235,27 @@ class MissionsView(QWidget):
         if not self._can_change_mission():
             return
         service, run_id = self._vm.coordination, self._run_id
+        context = self._selection_scope(revision=True)
+        if not context:
+            return
         self.deep_text.setText("Recherche d'une autre IA disponible.")
-        self._deep_runner.start(lambda: service.controle_possible(run_id), lambda found: self._proposer_controle(run_id, *found),
-                                self.deep_text.setText)
+        self._deep_runner.start(lambda: service.controle_possible(run_id),
+                                lambda found: self._proposer_controle(run_id, *found, context=context),
+                                lambda message: self._finish_deep(context[:4], message))
         self._tick()
 
     def _annuler_controle(self) -> None:
-        if self._demander("Annuler le contrôle programmé", "Ce résultat ne sera plus relu par une autre IA. Annuler ce contrôle ?"):
-            self._vm.coordination.plan_control(self._run_id, None)
-            self.recharger()
+        service, run_id = self._vm.coordination, self._run_id
+        context = self._selection_scope(revision=True)
+        if context and self._demander("Annuler le contr\u00f4le programmé", "Ce résultat ne sera plus relu par une autre IA. Annuler ce contr\u00f4le ?") and self._still_current(context, notify=True):
+            self._agir(lambda: service.plan_control(run_id, None))
 
-    def _proposer_controle(self, run_id: str, ready: list, why: str, offer: tuple | None) -> None:
-        self.deep_text.setText("")
-        if not self._can_change_mission(run_id):
+    def _proposer_controle(self, run_id: str, ready: list, why: str, offer: tuple | None, *, context=None) -> None:
+        context = context or self._selection_scope(run_id, revision=True)
+        if not self._still_current(context) or not self._can_change_mission(run_id):
+            self._tick()
             return
+        self.deep_text.setText("")
         if not ready:
             service, planned = self._vm.coordination, self._vm.coordination.planned_control(run_id)
             if planned:
@@ -1184,7 +1263,8 @@ class MissionsView(QWidget):
             elif offer and self._demander(
                     "Prévoir le contrôle", f"{offer[0]} redevient disponible {_quand(offer[1])}. Lui faire relire ce résultat à ce moment-là, "
                     "tout seul, si AI Coordinator est ouvert ? Une autre IA autorisée et assez compétente le fera si elle se libère avant. Cela utilise un appel de son forfait, sans dépense en plus."):
-                service.plan_control(run_id, offer[1] + 60)
+                if self._still_current(context, notify=True) and self._can_change_mission(run_id):
+                    service.plan_control(run_id, offer[1] + 60)
             elif not offer:
                 QMessageBox.information(self, "Approfondir le contrôle", why)
             self.recharger()
@@ -1194,7 +1274,8 @@ class MissionsView(QWidget):
                               "Votre projet n'est pas modifié."):
             self._tick()
             return
-        self.controler(run_id)
+        if self._still_current(context, notify=True):
+            self.controler(run_id)
 
     def controler(self, run_id: str) -> None:
         """Relecture par une autre IA, déjà autorisée par l'utilisateur, maintenant ou au retour d'un forfait."""
@@ -1204,20 +1285,16 @@ class MissionsView(QWidget):
             return
         service = self._vm.coordination
 
-        def fini(accepted: bool) -> None:
-            self.deep_text.setText("Relu par une autre IA : résultat approuvé." if accepted
-                                   else "Un défaut a été trouvé : le détail est dans le résultat du contrôle.")
-            self.recharger()
-
-        def echec(message: str) -> None:
-            self.deep_text.setText(message)
-            self.recharger()
-
-        if run_id != self._run_id:
-            self.ouvrir(run_id)
-        self.deep_text.setText("Une autre IA relit le résultat livré.")
+        scope = self._selection_scope(run_id)
+        # A previously approved scheduled control can run in the background.
+        # Its execution must not switch the user's current mission or annotate it.
+        if scope is not None:
+            self.deep_text.setText("Une autre IA relit le résultat livré.")
         control = self._deep_control = Control()
-        self._deep_runner.start(lambda: service.run_control(run_id, control), fini, echec)
+        self._deep_runner.start(lambda: service.run_control(run_id, control),
+                                lambda accepted: self._finish_deep(scope, "Relu par une autre IA : résultat approuvé." if accepted
+                                         else "Un défaut a été trouvé : le détail est dans le résultat du contr\u00f4le."),
+                                lambda message: self._finish_deep(scope, message))
         self._tick()
 
     def _rapport(self) -> None:
