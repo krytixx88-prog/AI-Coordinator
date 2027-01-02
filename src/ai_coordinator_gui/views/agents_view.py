@@ -29,16 +29,19 @@ from ..workers import TaskRunner
 STATES = {"ready": ("Disponible", "status_ok"), "quota": ("Quota épuisé", "status_wait"),
           "signed_out": ("À connecter", "status_wait"), "absent": ("Non installé", "text_muted"),
           "unavailable": ("Indisponible", "status_alert"), "unknown": ("État inconnu", "status_wait"),
-          "not_connected": ("Non raccordé", "text_muted")}
-GROUPES = (("utilisables", "Utilisables maintenant"), ("autoriser", "Prêtes, à autoriser"),
+          "not_connected": ("Non raccordé", "text_muted"),
+          "not_authorized": ("Non autorisée", "text_muted")}
+GROUPES = (("utilisables", "Utilisables maintenant"), ("autoriser", "À autoriser"),
            ("configurer", "À configurer ou en attente"))
 
 
 def groupe(agent: dict) -> str:
     """Où ranger une IA pilotée, d'après son état mesuré et votre autorisation."""
-    if agent["id"] is None or agent["state"] != "ready":
+    if agent["id"] is None:
         return "configurer"
-    return "utilisables" if agent["enabled"] else "autoriser"
+    if not agent["enabled"]:
+        return "autoriser"
+    return "utilisables" if agent["state"] == "ready" else "configurer"
 
 
 def capacites(agent: dict) -> str:
@@ -89,8 +92,8 @@ class AgentsView(QWidget):
         self.refresh_btn = QPushButton("Actualiser les connexions")
         self.refresh_btn.setObjectName("LinkButton")
         self.refresh_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.refresh_btn.setToolTip("Relit maintenant les connexions, les quotas et les modèles proposés. C'est déjà fait seul pendant "
-                                    "l'affichage. Aucun appel à une IA.")
+        self.refresh_btn.setToolTip("Relit les connexions, quotas et modèles des IA autorisées seulement. "
+                                    "Les autres ne sont pas contactées. Aucun appel à une IA.")
         self.refresh_btn.clicked.connect(lambda: self.recharger(refresh=True))
         head.addWidget(self.refresh_btn)
         layout.addLayout(head)
@@ -206,7 +209,7 @@ class AgentsView(QWidget):
             self._reload_force |= refresh
             return
         if not self._agents or refresh:
-            self.message.setText("Vérification des connexions…")
+            self.message.setText("Vérification des connexions autorisées…")
         self.refresh_btn.setEnabled(False)
         self._runner.start(lambda: service.agents(refresh=refresh), self._afficher, self._echec)
 
@@ -314,7 +317,7 @@ class AgentsView(QWidget):
         gauges = quotas(agent["quota"])
         # Une IA prête ne montre que son usage, sa limite et son quota ; une IA en attente dit d'abord ce qui manque.
         limite = agent["note"].split(". ", 1)[0].rstrip(".") + "." if agent["note"] else ""
-        shown = [agent["detail"] if key == "configurer" else "", limite]
+        shown = [agent["detail"] if key in ("configurer", "autoriser") else "", limite]
         hint = action["hint"] if action and action["kind"] != "verifier" else ""
         for value in shown:
             if value:
@@ -331,15 +334,15 @@ class AgentsView(QWidget):
         line.addLayout(text, 1)
         side = QVBoxLayout()
         side.setSpacing(8)
-        if key == "configurer":      # les deux autres groupes disent déjà que l'IA est prête
-            state, color = STATES[agent["state"]]
+        if key != "utilisables":
+            state, color = STATES["not_authorized" if key == "autoriser" else agent["state"]]
             status = QLabel(state)
             pastille(status, TEINTES[color][1] if color in TEINTES else "neutral")
             side.addWidget(status, 0, Qt.AlignmentFlag.AlignRight)
         box = QCheckBox("Autorisée")
         box.setChecked(agent["enabled"])
         box.setEnabled(agent["id"] is not None)
-        box.setToolTip("Coché : le coordinateur peut confier du travail à cette IA.")
+        box.setToolTip("Coché : autorise la lecture de la connexion et du quota, et le travail confié par le coordinateur.")
         box.setAccessibleName(f"Autoriser {agent['label']}")
         box.toggled.connect(lambda on, i=agent["id"]: self._autoriser(i, on))
         side.addWidget(box, 0, Qt.AlignmentFlag.AlignRight)
@@ -363,7 +366,9 @@ class AgentsView(QWidget):
         if action["kind"] == "verifier":
             if self._runner.busy() or QMessageBox.question(
                     self, f"Vérifier : {agent['label']}", f"{action['hint']}\n\nC'est un vrai appel à cette IA : il compte dans son quota. "
-                    "Aucun paiement n'est demandé par AI Coordinator.\n\nPoser la question ?") != QMessageBox.StandardButton.Yes:
+                    "Aucun paiement n'est demandé par AI Coordinator.\n\nPoser la question ?",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
                 return
             if self._runner.busy():      # une relecture automatique a pu commencer pendant la question
                 self.message.setText("Relecture en cours : recommencez dans un instant.")
@@ -382,8 +387,9 @@ class AgentsView(QWidget):
         if QMessageBox.question(
                 self, f"{action['text']} : {agent['label']}",
                 f"{action['hint']}\n\nAucun paiement n'est demandé par AI Coordinator. "
-                f"La page se met à jour seule ensuite.\n\nCommande officielle : {action['command']}\nSource : {action['source']}"
-        ) == QMessageBox.StandardButton.Yes:
+                f"La page se met à jour seule ensuite.\n\nCommande officielle : {action['command']}\nSource : {action['source']}",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No) == QMessageBox.StandardButton.Yes:
             try:
                 service.open_official(action["command"])
             except (OSError, ValueError) as exc:

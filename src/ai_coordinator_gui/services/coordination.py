@@ -102,42 +102,59 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
     # ------------------------------------------------------------- agents
 
     def agents(self, *, refresh: bool = False) -> list[dict]:
-        """État mesuré de chaque agent, tous lus en même temps ; peut durer quelques secondes."""
+        """Discover local tools, but probe connections and offers only for authorised agents."""
+        from agents import AgentStatus
         from ressources import MODES, acces, raccordes
 
         known = {sheet["id"] for sheet in raccordes()}
-        self.pool.rediscover()
+        self.pool.rediscover()  # local discovery only; a detected executable is not a connection
         settings = self.pool.settings()
         agents = list(self.pool.agents.values())
         if not agents:
             return []
 
+        disabled = AgentStatus("not_authorized", "Connexion et quota non vérifiés : autorisez cette IA pour les lire.", "Non mesuré")
+
         def lire(agent) -> dict:
+            ident = agent.id
+            # A queued read may not start after a revocation. An activation is
+            # handled by the next refresh rather than silently extending this one.
+            def autorisee():
+                return bool(settings["enabled"].get(ident) and self.pool.settings()["enabled"].get(ident))
+
+            enabled = autorisee()
             try:
-                state = self.pool.status(agent.id, refresh=refresh)
-                observed = self.pool.observed(agent.id)
+                state = self.pool.status(ident, refresh=refresh) if enabled else disabled
+                enabled = autorisee()  # an in-flight status may have ended after revocation
+                observed = self.pool.observed(ident)  # local history, not a provider probe
+                sheet = acces(ident) if ident in known else None
+                proof, seen = self._proof(agent, sheet, observed) if sheet else ("", False)
+                facts = self._facts(sheet, agent if enabled and state.ready else None, refresh,
+                                    authorized=enabled) if sheet else []
+                enabled = autorisee()
+                models = self._models(agent, observed, live=enabled)
+                enabled = autorisee()  # a dynamic model lookup may also have ended after revocation
+                if not enabled:
+                    state = disabled
                 row = {
-                    "id": agent.id, "label": agent.label, "provider": agent.provider,
+                    "id": ident, "label": agent.label, "provider": agent.provider,
                     "access": agent.access, "note": agent.note, "advanced": agent.advanced,
-                    "enabled": settings["enabled"][agent.id],
-                    "coordinator": settings["coordinator"] == agent.id,
+                    "enabled": enabled, "coordinator": enabled and settings["coordinator"] == ident,
                     "state": state.state, "detail": state.detail, "quota": state.quota,
-                    "models": self._models(agent, observed), "mode": "", "facts": [], "action": None}
-                if agent.id in known:
-                    sheet = acces(agent.id)
-                    proof, seen = self._proof(agent, sheet, observed)
-                    row.update(mode=MODES[sheet["mode"]], proof=proof,
-                               facts=self._facts(sheet, agent if state.ready else None, refresh),
-                               action=self._next_action(agent, sheet, state, settings["enabled"][agent.id], seen))
+                    "models": models,
+                    "mode": MODES[sheet["mode"]] if sheet else "", "facts": facts,
+                    "proof": proof, "action": self._next_action(agent, sheet, state, enabled, seen) if sheet else None}
                 return row
             except Exception:
-                # Une IA illisible garde sa ligne ; les autres restent affichables.
+                # A local read failure never upgrades an unauthorised agent to
+                # an apparently available connection.
+                enabled = autorisee()
+                state = AgentStatus("unknown", "Illisible pour l'instant") if enabled else disabled
                 return {
-                    "id": agent.id, "label": agent.label, "provider": agent.provider,
+                    "id": ident, "label": agent.label, "provider": agent.provider,
                     "access": agent.access, "note": agent.note, "advanced": agent.advanced,
-                    "enabled": settings["enabled"].get(agent.id, False),
-                    "coordinator": settings["coordinator"] == agent.id,
-                    "state": "unknown", "detail": "Illisible pour l'instant", "quota": "Inconnu",
+                    "enabled": enabled, "coordinator": enabled and settings["coordinator"] == ident,
+                    "state": state.state, "detail": state.detail, "quota": state.quota,
                     "models": [], "mode": "", "facts": [], "action": None, "proof": ""}
 
         with ThreadPoolExecutor(max_workers=len(agents)) as executor:
@@ -161,6 +178,8 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
     @staticmethod
     def _next_action(agent, sheet: dict, state, enabled: bool, proven: bool) -> dict | None:
         """La seule action utile maintenant, expliquée ; rien ne part sans l'accord de l'utilisateur."""
+        if not enabled:
+            return None
         how = sheet["installation"]
         if state.state == "absent" or (agent.id == "ollama" and not state.ready and not agent.installed()):
             return {"kind": "installer", "text": "Installer", "command": how["commande"], "source": how["source"],
@@ -234,7 +253,7 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
 
     _releve_lock = threading.Lock()   # Releve.noter relit puis remplace le fichier : une écriture à la fois
 
-    def _facts(self, sheet: dict, agent, refresh: bool) -> list[str]:
+    def _facts(self, sheet: dict, agent, refresh: bool, *, authorized: bool = True) -> list[str]:
         """Conditions et offres, relues gratuitement une fois par jour quand l'outil répond."""
         import ressources
         from agents import AgentError
@@ -244,7 +263,8 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
         if agent:
             with self._releve_lock:
                 due = refresh or not notes.recent(sheet["id"])
-        if due:
+        # No offer reading can follow a status whose authorisation was withdrawn.
+        if due and self.pool.settings()["enabled"].get(agent.id):
             try:
                 offered = agent.offers()
             except (AgentError, OSError, ValueError):
@@ -254,21 +274,45 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
                     notes.noter(sheet["id"], offered)
         lines = [f"Quota : {sheet['quota']}. Données : {sheet['donnees']}."]
         with self._releve_lock:
-            lines += notes.changements(sheet["id"])
+            changes = notes.changements(sheet["id"])
+            if not authorized or (agent is not None and not self.pool.settings()["enabled"].get(agent.id)):
+                changes = ["Dernier relevé non actualisé : " + text for text in changes]
+            lines += changes
         if any(old["id"] == sheet["id"] for old in ressources.perimees()):
             lines.append(f"Fiche lue le {sheet['verifie']} : à relire dans ses sources officielles.")
         return lines
 
-    def _models(self, agent, observed=None) -> list[str]:
+    def _models(self, agent, observed=None, *, live: bool = True) -> list[str]:
         """Une ligne par modèle : son rôle annoncé par le fournisseur, puis ce qui a été observé ici."""
         from agents import LEVELS, Model
         from method import plural
 
         seen, lines = self.pool.observed(agent.id) if observed is None else observed, []
-        for model in agent.models or (Model("", agent.levels()[0], "", "", "", ""),):
-            ok, count, median = seen.get(agent.using(model.name).key.partition("/")[2], (0, 0, 0))
-            facts = (f"{plural(ok, 'réussite')} sur {plural(count, 'essai')}" + (f", {median:.0f} s en médiane" if median else "")
-                     if count else "pas encore observé ici")
+        def observation(key):
+            ok, count, median = seen.get(key, (0, 0, 0))
+            return (f"{plural(ok, 'réussite')} sur {plural(count, 'essai')}" + (f", {median:.0f} s en médiane" if median else "")
+                    if count else "pas encore observé ici")
+        def can_probe():
+            return live and bool(self.pool.settings()["enabled"].get(agent.id))
+
+        def configured():
+            key = agent.key.partition("/")[2]
+            return [f"Modèle indiqué : {agent.model or 'par défaut'} · niveau non vérifié · {observation(key)}"]
+
+        models = agent.models
+        if not models:
+            # Some adapters discover levels/models by calling the provider.
+            # Retain the configured name and stored observations, not live claims.
+            if not can_probe():
+                return configured()
+            level = agent.levels()[0]
+            if not can_probe():
+                return configured()
+            models = (Model("", level, "", "", "", ""),)
+        for model in models:
+            # Recheck before each adapter call; there may be several models.
+            key = agent.using(model.name).key.partition("/")[2] if can_probe() else (model.name or "défaut")
+            facts = observation(key)
             name = (model.name or "modèle par défaut").split("/")[-1].capitalize().replace("Gpt", "GPT") + ", niveau " if agent.models else "Niveau "
             lines.append(f"{name}{LEVELS[model.level]}" + (f" (annoncé : {model.declared})" if model.declared else "")
                          + f" · {facts}")

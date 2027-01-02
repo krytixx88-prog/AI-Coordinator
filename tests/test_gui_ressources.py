@@ -116,7 +116,7 @@ def titres(page):
 def test_agents_ranges_par_ce_qu_ils_peuvent_faire_maintenant(agents):
     _gui, page, _service = agents
     assert [groupe(a) for a in AGENTS] == ["utilisables", "autoriser", "configurer", "configurer"]
-    assert titres(page) == ["Utilisables maintenant", "Prêtes, à autoriser", "À configurer ou en attente"]
+    assert titres(page) == ["Utilisables maintenant", "À autoriser", "À configurer ou en attente"]
     seen = said(page)
     assert "Peut modifier les fichiers".lower() in seen.lower() and "Limite utile." in seen
     for absent in ("Disponible\n", "Modèle fictif", "Fait fictif.", "Jamais vérifié.", "Oublier", "Diagnostic avancé"):
