@@ -66,7 +66,47 @@ def bounded_control_reserves(review):
 
 
 def advanced_independent_review(review):
+    """Historical contract: independent, non-bounded review (not its actual level)."""
     return bool(review and review.get('independent') and not bounded_control_reserves(review))
+
+
+def advanced_review_for(run, steps):
+    """An advanced review of this exact result, evidenced by the completed review step.
+
+    Older records did not serialize effective_level in the review itself. Their
+    step is authoritative; if absent or inconsistent, the advanced level is unknown.
+    """
+    review = run.get('review') or {}
+    head = run.get('head_sha')
+    if (not advanced_independent_review(review) or review.get('independent') is not True
+            or not isinstance(head, str) or not re.fullmatch(r'[0-9a-f]{40}(?:[0-9a-f]{24})?', head)
+            or head == run.get('base_sha') or review.get('commit') != head
+            or not isinstance(review.get('agent'), str) or not review['agent'] or review['agent'] == 'local'):
+        return False
+    try:
+        steps = tuple(steps)
+        checks = [step for step in steps if step.get('kind') == 'review']
+        if len(checks) != 1:
+            return False
+        check = checks[0]
+        if (check.get('state') != 'completed' or check.get('agent') != review['agent']
+                or type(check.get('level')) is not int or check['level'] != ADVANCED
+                or ('effective_level' in review and (type(review['effective_level']) is not int
+                                                       or review['effective_level'] != check['level']))):
+            return False
+        makers = [step for step in steps if step.get('kind') in ('development', 'correction')]
+        authors = set()
+        for step in makers:
+            who = {agent for agent, _, _ in written_by(step)} - {''}
+            if (any(not isinstance(agent, str) for agent in who)
+                    or (step.get('state') == 'completed' and not who)
+                    or (step.get('kind') == 'development' and 'local' in who)):
+                # Adoption records a local development step, not the original authors.
+                return False
+            authors.update(who - {'local'})
+        return bool(authors and review['agent'] not in authors)
+    except (AttributeError, TypeError, ValueError):
+        return False
 
 
 
@@ -2756,7 +2796,7 @@ class Orchestrator:
             step = self._step(run_id, 'correction')
             if adopted(self._framing(run['framing_id'])['payload']):
                 return
-            return _record_verified_episode(run, step)
+            return _record_verified_episode(run, step, self.runs.steps(run_id))
         except Exception as exc:
             try:
                 self.runs.event(run_id, 'Mémoire des corrections indisponible : ' + type(exc).__name__)
@@ -5549,7 +5589,10 @@ class Orchestrator:
                                     waiting={'level': ADVANCED, 'write': False, 'strict_level': True,
                                              **({'gratuit': voeu} if voeu == 'exigence' else {})})
                 data['criteria'].extend(machine_criteria)
+            actual = self._step(run_id, 'review')
+            actual_level = actual.get('level') if actual.get('agent') == agent.id else None
             review = {**self._sound(run_id, data, payload), 'commit': run['head_sha'], 'agent': agent.id,
+                      'effective_level': actual_level,
                       'independent': agent.id not in builders,
                       'other_model': (fixed_review is not None or bool(agent.models)) and all(
                           (who, model) != (agent.id, agent.model or '') for s in makers for who, model, _ in written_by(s))}
@@ -5566,7 +5609,7 @@ class Orchestrator:
                                     + clip(review.get('summary', '') + ' ' + diagnostic, 500),
                                     waiting={'level': ADVANCED, 'write': False, 'strict_level': True,
                                              **({'gratuit': voeu} if voeu == 'exigence' else {})})
-                review.update(required_level=ADVANCED, effective_level=level, model=agent.model,
+                review.update(required_level=ADVANCED, model=agent.model,
                               **({'bounded_independent': True} if bounded_independent else {'local_bounded': True}))
 
             self.runs.update_run(run_id, review=review, controls=[*self._controls(run), {
@@ -6878,9 +6921,11 @@ class Orchestrator:
                 root = run['root']
                 evidence = (run.get('tests') or {}).get('red_green_overlay')
                 if (not evidence or not self.integrated(run_id) or before != run['base_sha'] or active(root)
-                        or not advanced_independent_review(run.get('review')) or run.get('corrections')):
+                        or run.get('corrections')):
                     return
                 steps = self.runs.steps(run_id)
+                if not advanced_review_for(run, steps):
+                    return
                 delivery = [step for step in steps if step['kind'] == 'delivery']
                 normal_delivery = (len(delivery) == 1 and delivery[0]['state'] == 'completed' and not any(
                     event['message'].startswith('Livraison avec réserves décidée') for event in self.runs.events(run_id)))
@@ -7217,7 +7262,7 @@ def _episodic_context(project_root, objective_text):
         return ''
 
 
-def _record_verified_episode(run, step):
+def _record_verified_episode(run, step, steps=()):
     """Use existing revision evidence. Never persist prompts, diffs, logs or agent prose."""
     from local_history import EpisodeStore, folder
 
@@ -7226,7 +7271,7 @@ def _record_verified_episode(run, step):
     if (run.get('state') != 'delivered' or not step or step.get('state') != 'completed'
             or not head or head == run.get('base_sha') or tests.get('commit') != head
             or review.get('commit') != head or review.get('verdict') != 'approved'
-            or not advanced_independent_review(review) or not review.get('agent')
+            or not advanced_review_for(run, steps)
             or not step.get('agent') or step['agent'] == review['agent']
             or any(c.get('status') != 'met' for c in review.get('criteria', []))
             or any(i.get('severity') == 'blocking' for i in review.get('issues', []))):

@@ -47,7 +47,9 @@ def test_a_late_timer_cannot_launch_after_its_agreement_changed(scheduled, chang
     elif changed == "new_agreement":
         desk.plan_control("m", time.time() + 3600)
     elif changed == "already_reviewed":
-        run["review"] = {"independent": True}
+        run["review"] = {"independent": True, "agent": "autre", "commit": run["head_sha"]}
+        desk.runs.steps = lambda _: [{"kind": "development", "state": "completed", "agent": "dev"},
+                                    {"kind": "review", "state": "completed", "agent": "autre", "level": 3}]
     else:
         run["state"] = "attention"
     before = desk._read(desk._CONTROL_FILE)
@@ -134,3 +136,13 @@ def test_scan_does_not_restore_a_revoked_ticket_when_quota_is_unavailable(schedu
     desk.engine.independent = unavailable
     assert desk.control_due() is None and desk.planned_control("m") is None
     assert calls == []
+
+
+def test_standard_independent_control_stays_valid_but_can_be_deepened(scheduled):
+    desk, run, calls = scheduled
+    run["review"] = {"independent": True, "agent": "autre", "commit": run["head_sha"], "effective_level": 2}
+    desk.runs.steps = lambda _: [{"kind": "development", "state": "completed", "agent": "dev"},
+                                 {"kind": "review", "state": "completed", "agent": "autre", "level": 2}]
+    assert not desk.advanced_review("m") and desk.mise_en_garde(run) == ""
+    assert ticket(desk) is not None and desk.planned_control("m") is not None
+    assert "approfondi" in desk.etat_controle("m") and calls == []

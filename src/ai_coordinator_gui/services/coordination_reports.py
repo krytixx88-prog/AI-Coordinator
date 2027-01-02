@@ -449,11 +449,10 @@ class CoordinationReportsMixin:
 
         points = self.engine.reliability(run_id)
 
-        from orchestrator import advanced_independent_review
         return {"points": points, "resume": fiabilite.summary(points), "bloque": bool(fiabilite.locked(points)),
 
                 "independant": bool((run["review"] or {}).get("independent")),
-                "a_approfondir": not advanced_independent_review(run["review"]), "attente": self.etat_controle(run_id)}
+                "a_approfondir": not self.advanced_review(run_id, run=run), "attente": self.etat_controle(run_id)}
 
 
 
@@ -613,7 +612,7 @@ class CoordinationReportsMixin:
 
                 dit, entier = self.abrege(run)
                 from agents import ADVANCED
-                from orchestrator import advanced_independent_review, tally, verification_finished
+                from orchestrator import advanced_review_for, tally, verification_finished
                 tests = run.get("tests") or {}
                 results = tests.get("results") or []
                 waiting = run["waiting"]
@@ -623,7 +622,7 @@ class CoordinationReportsMixin:
                         and run.get("head_sha") and run.get("head_sha") != run.get("base_sha")
                         and tests.get("commit") == run["head_sha"] and results
                         and all(r.get("status") == "passed" and verification_finished(r) for r in results)
-                        and not advanced_independent_review(run.get("review"))):
+                        and not advanced_review_for(run, steps)):
                     mesure = tally(results[0])[0] if len(results) == 1 else ""
                     preuve = (f"Tests de la mission : {mesure} sur la copie." if mesure
                               else f"{len(results)}/{len(results)} commandes de vérification réussies sur la copie.")

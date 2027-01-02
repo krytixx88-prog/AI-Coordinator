@@ -88,7 +88,11 @@ def test_a_planned_control_survives_a_closure_during_it(tmp_path, cut):
     again.runs.run = lambda _: run
     assert again.planned_control('m') and again._read('controles-prevus.json')['m']['essais'] == 1
     again.engine.deepen = lambda *_, guard: guard(run) or True
-    assert again.run_control('m') and again.planned_control('m') is None
+    again.engine.independent = lambda _: ([object()], '')
+    again.pool.eligible = lambda **_: []
+    ticket = again.control_due(time.time() + 1)
+    assert ticket.attempts == 1 and again.run_control('m', scheduled=ticket)
+    assert again.planned_control('m') is None
 
 
 def test_a_control_cut_every_time_stops_after_its_attempts(tmp_path, monkeypatch):

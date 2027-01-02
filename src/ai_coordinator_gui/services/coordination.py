@@ -2901,19 +2901,18 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
 
     def etat_controle(self, run_id: str) -> str:
         """Où en est le contrôle indépendant, en une phrase ; vide s'il est fait."""
-        from orchestrator import advanced_independent_review
-        if advanced_independent_review(self.runs.run(run_id)["review"]):
+        if self.advanced_review(run_id):
             return ""
         at, offer = self.planned_control(run_id), self.control_offer(run_id)
         dit = lambda t: f"le {time.strftime('%d/%m à %H:%M', time.localtime(t))}"
         if at:
             pret, raison = self.engine.independent(run_id)
             if not pret and not offer:     # l'heure seule laisserait croire qu'il partira
-                return f"Contrôle indépendant programmé {dit(at)}, mais aucune IA ne peut le faire pour l'instant : il attendra. {raison}"
-            return (f"Contrôle indépendant programmé {dit(at)}" + (f", par {offer[0]}" if offer else "")
+                return f"Contrôle approfondi programmé {dit(at)}, mais aucune IA ne peut le faire pour l'instant : il attendra. {raison}"
+            return (f"Contrôle approfondi programmé {dit(at)}" + (f", par {offer[0]}" if offer else "")
                     + ". Il part plus tôt si une autre IA autorisée et assez compétente se libère. AI Coordinator doit être ouvert.")
         ready = self.engine.independent(run_id)[0]
-        return ("Contrôle indépendant non programmé. " + (f"{ready[0].label} peut le faire maintenant." if ready else
+        return ("Contrôle approfondi non programmé. " + (f"{ready[0].label} peut le faire maintenant." if ready else
                 f"{offer[0]} sera disponible {dit(offer[1])}." if offer else "Aucune autre IA autorisée et assez compétente n'a de retour connu."))
 
     def mise_en_garde(self, run: dict) -> str:
@@ -2930,14 +2929,17 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
 
     _CONTROL_FILE = "controles-prevus.json"
 
-    @staticmethod
-    def _control_matches(run, plan) -> bool:
-        from orchestrator import advanced_independent_review
+    def advanced_review(self, run_id, *, run=None) -> bool:
+        from orchestrator import advanced_review_for, advanced_independent_review
+        run = self.runs.run(run_id) if run is None else run
+        return bool(advanced_independent_review(run.get("review")) and advanced_review_for(run, self.runs.steps(run_id)))
+
+    def _control_matches(self, run_id, run, plan) -> bool:
         return bool(run and isinstance(plan, dict) and isinstance(plan.get("accord"), str) and plan["accord"]
                     and plan.get("head") and plan.get("projet") and type(plan.get("essais")) is int
                     and plan["essais"] >= 0 and plan.get("projet") == run.get("project_id")
                     and plan["head"] == run.get("head_sha") and run["state"] == "delivered"
-                    and run["head_sha"] != run.get("base_sha") and not advanced_independent_review(run["review"]))
+                    and run["head_sha"] != run.get("base_sha") and not self.advanced_review(run_id, run=run))
 
     def plan_control(self, run_id: str, at: float | None, tries: int = 0, *, expected_head=None) -> None:
         """Accord explicite pour une seule relecture de cette révision, ou retrait."""
@@ -2948,7 +2950,7 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
             run = self.runs.run(run_id)
             plan = {"at": at, "essais": tries, "head": run.get("head_sha"),
                     "projet": run.get("project_id"), "accord": uuid4().hex}
-            if (expected_head is not None and expected_head != plan["head"]) or not self._control_matches(run, plan):
+            if (expected_head is not None and expected_head != plan["head"]) or not self._control_matches(run_id, run, plan):
                 raise ValueError("Ce résultat ne peut plus être contrôlé sur cet accord.")
             self._save(self._CONTROL_FILE, run_id, plan)
 
@@ -2960,7 +2962,7 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
             run = self.runs.run(run_id)
         except (KeyError, ValueError):
             return None
-        return plan.get("at") if self._control_matches(run, plan) else None
+        return plan.get("at") if self._control_matches(run_id, run, plan) else None
 
     def _replace_control(self, run_id, old, new) -> bool:
         """Ne jamais ressusciter un accord retiré, ni écraser un nouvel accord."""
@@ -2987,10 +2989,9 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
                 run = self.runs.run(run_id)
             except (KeyError, ValueError):
                 run = None
-            if not self._control_matches(run, plan):
+            if not self._control_matches(run_id, run, plan):
                 if self._replace_control(run_id, plan, None) and run and run["state"] == "delivered":
-                    from orchestrator import advanced_independent_review
-                    if not advanced_independent_review(run["review"]):
+                    if not self.advanced_review(run_id, run=run):
                         self.runs.event(run_id, "Contrôle programmé retiré : accord ancien ou résultat modifié. "
                                                 "Un nouvel accord est nécessaire.")
                 continue
@@ -3024,7 +3025,7 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
             with self._accord_lock:
                 plan = self._read(self._CONTROL_FILE).get(run_id)
                 if scheduled is not None:
-                    if (scheduled.run_id != run_id or not self._control_matches(run, plan)
+                    if (scheduled.run_id != run_id or not self._control_matches(run_id, run, plan)
                             or plan["accord"] != scheduled.agreement or plan["essais"] != scheduled.attempts
                             or plan["at"] != scheduled.at or plan["essais"] >= self.MAX_CONTROLES):
                         raise ValueError("Accord de contrôle retiré, périmé ou terminé : aucun contrôle lancé.")
@@ -3032,10 +3033,10 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
                     if expected_head is not None and expected_head != run.get("head_sha"):
                         raise ValueError("Version changée : aucun contrôle lancé.")
                     # Un clic confirme un contrôle ; il peut reprendre un accord valide qui attend.
-                    if not self._control_matches(run, plan) or plan["essais"] >= self.MAX_CONTROLES:
+                    if not self._control_matches(run_id, run, plan) or plan["essais"] >= self.MAX_CONTROLES:
                         plan = {"head": run.get("head_sha"), "projet": run.get("project_id"),
                                 "accord": uuid4().hex, "essais": 0}
-                        if not self._control_matches(run, plan):
+                        if not self._control_matches(run_id, run, plan):
                             raise ValueError("Ce résultat ne peut plus être contrôlé.")
                 if control is not None and control.event.is_set():
                     raise ValueError("Contrôle arrêté : aucun contrôle lancé.")
