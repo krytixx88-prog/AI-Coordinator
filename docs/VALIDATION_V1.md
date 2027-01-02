@@ -1803,7 +1803,7 @@ Python 3.12.10 / pytest 9.2.0, Qt offscreen, suite native séquentielle
 (JUnit). Démarrage 02 h 46 min 45 s, fin 03 h 28 min 14 s,
 temps total 2488,297 s. **Code de sortie 1** ; 3 292 réussites,
 14 échecs, 4 exclusions, 9 sous-tests réussis, 3310 identifiants
-distincts (3319 entrées de bilan avec sous-tests), 0 erreur.
+distincts (3319 annoncés par la suite avec sous-tests), 0 erreur.
 Le SHA du dépôt après la suite est identique. Ce jalon n'est pas
 une qualification verte.
 
@@ -1844,3 +1844,58 @@ pas quatorze défauts fonctionnels ni des échecs à masquer.
 Un nouveau jalon sur la révision finale est justifié, puisque
 le premier n'a pas abouti à une suite verte exacte. Les limites
 G1/G3/G5 et du relais Ollama/MXC restent distinctes.
+
+## Second jalon global natif Win11 du 2 janvier 2027, 04 h 24
+
+Révision exacte `ca0b7c849c87c2e3d30a345143e7c543d4ef2a0d`,
+même commande, même Python 3.12.10 / pytest 9.2.0 et Qt offscreen.
+Démarrage 03 h 43 min 18 s, fin 04 h 24 min 34 s, durée totale
+2475,098 s, pytest 2474,18 s. **Code de sortie 0 : 3 306 réussites,
+0 échec, 0 erreur, 4 exclusions et 9 sous-tests réussis.**
+Une alerte de format JUnit `record_property` avec xunit2, sans
+échec du test métier. Révision après la suite identique, registre
+`status-after.txt` : CLEAN.
+
+Preuve locale `.local/recette-globale-ca0b7c849c87c2e3d30a345143e7c543d4ef2a0d/`
+(gate, log, exitcode, statut, JUnit SHA256
+78fbdf9b1e62323e7077c5c87eceb53de6d661b8e8d24deeb4ba8587349fa6af).
+Comparaison des deux XML par `classname::name` et état : 3310/3310
+identifiants identiques, aucun ajout/retrait, aucun doublon,
+exactement 14 changements `failure` → `passed`, les 3292 réussites
+et les 4 exclusions identiques. Les totaux pytest de 3319 incluent
+9 sous-tests, non des identifiants supplémentaires dans les XML.
+Les quatre exclusions restent les mêmes liens symboliques refusés
+par Windows, sans accroître les exclusions ni modifier le produit.
+Entre les deux révisions : quatre fixtures et quatre documents,
+aucun code de production ou garde de sécurité modifié.
+
+Ce jalon confirme la suite native exacte, pas la recette complète
+sous AppContainer, le relais Ollama/MXC empaqueté ni G5 (0/2).
+
+## Recette portable de la révision exacte ca0b7c8 — 2 janvier 2027, 04 h 33
+
+Archive Git de `ca0b7c849c87c2e3d30a345143e7c543d4ef2a0d`,
+SHA256 `432ca08a1867644f8c67b3d214e5c8c83a6f18f6f4cf931c9f969068c256e1c5`.
+Fabrication PyInstaller 6.22.3 en 45,53 s, 251 fichiers,
+123 199 369 octets. Exécutable SHA256
+`f2dad609f4a1ce0eefa907dc252bd1d171e833f3743dacc01a79c69258af44c3`,
+pont `ed27960de148105cd37666ef282efd39dd08b75b9435b5424f25c50f75b6b524`,
+MXC `99d697f3a29b16432ed6e53b339302acb554cf7750526a9815416e4311bc1bb5`.
+
+Windows 11 build 26300 : vrai binaire portable démarré sur profil
+fictif isolé, fenêtre native vérifiée cachée (pas CUA, pas mode
+QPA offscreen littéral), dashboard en 2,748 s puis fermeture normale
+WM_CLOSE du PID exact en 0,084 s, code de sortie 0. Journal : démarrage,
+dashboard, arrêt. Trois SQLite avec `integrity_check=ok` ; projet,
+brouillon intacts, 0 mission/cadrage/run, 5 agents désactivés, 0 enceinte.
+Aucun appel Ollama/MXC/IA ni installation. Racine temporaire supprimée
+après vérification de son identité, absence de processus et de reparse ;
+aucun exécutable conservé, aucun profil utilisateur modifié.
+
+Preuves locales `.local/preuve-portable-ca0b7c8/` :
+`build-report.json` SHA256 `8e2e8ee05fcab50fba0e028402b3cd2873d181bec344e4264c0e841e4a1a95e7`,
+`smoke-report.json` `bdc4567e9d1775a2e8de886275d2083ddd205e5d703a489448bc45ba7bf33de4`,
+`db-report.json` `0e58c19eb8a61cec278fda2df552f7db0c3a47c8d56cbc2d74c1b701b1732e57`,
+`bilan.txt` `d2c012415124c83c60b96998962926af5fd25412ddca5df19a059c3ecd98414f`.
+**Transport réel Ollama/MXC depuis le portable non éprouvé.**
+Ce résultat ne vaut pas installation ni qualification G5.
