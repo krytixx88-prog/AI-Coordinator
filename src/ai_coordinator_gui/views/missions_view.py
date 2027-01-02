@@ -909,12 +909,12 @@ class MissionsView(QWidget):
                 self.result_layout.addWidget(fait("Les vérifications techniques ne valident pas les conclusions de l'analyse.", "subtitle"))
         else:
             self.result_layout.addWidget(chiffres([
-            (f"{found['tests']:,}".replace(",", "\u202f"), "Tests réussis", "status_ok") if found["tests"] else
+            (("≥ " if found.get("tests_minimum") else "") + f"{found['tests']:,}".replace(",", "\u202f"), "Tests réussis", "status_ok") if found["tests"] else
             (f"{found['verifications']}/{found['lancees']}", "Vérifications réussies", "status_ok" if found["verifications"] == found["lancees"] else "status_alert")
             if found["lancees"] else ("Aucun", "Test lancé", "status_wait"),
             # Zéro n'est vert que vérifications complètes, contrôle à jour et rien de bloquant ; sinon il reste neutre.
             (str(ouverts), "Blocage" if ouverts < 2 else "Blocages", "status_alert" if bilan["ton"] == "status_alert" else
-             "status_ok" if (bilan.get("zero_vert") or bilan["ton"] == "status_ok") and not ouverts else "text_primary"),
+             "status_ok" if bilan.get("zero_vert") and not ouverts else "text_primary"),
             (str(remarques), "Remarque" if remarques < 2 else "Remarques", "text_primary")]))
         # La synthèse dit déjà ce qui compte ; ici, chaque anomalie en entier, avec la commande qui la prouve.
         resume = [sans_balises(p) for p in PHRASES.split(found["resume"]) if p]

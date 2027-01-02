@@ -1495,8 +1495,8 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
         criteria, results = review.get("criteria", []), tests.get("results", [])
         if not isinstance(criteria, list) or not isinstance(results, list):
             return "à vérifier"
-        real = [t for t in results if isinstance(t, dict) and not t.get("tool")]
-        from orchestrator import bounded_control_reserves
+        from orchestrator import bounded_control_reserves, launched
+        real = [t for t in results if isinstance(t, dict) and not t.get("tool") and launched(t)]
         clean = (not bounded_control_reserves(review) and run.get("head_sha") and tests.get("commit") == review.get("commit") == run["head_sha"]
                  and review.get("verdict") == "approved" and real and all(isinstance(c, dict) and c.get("status") == "met" for c in criteria)
                  and self._echecs(run)[0])
@@ -1504,7 +1504,7 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
 
     def _echecs(self, run: dict) -> tuple:
         """(aucun échec dû à la mission, ce qui le montre ou ce qui manque), relu une fois par version."""
-        from orchestrator import verification_finished
+        from orchestrator import collection_proved, verification_finished
 
         tests = run.get("tests")
         results = tests.get("results") if isinstance(tests, dict) else None
@@ -1512,8 +1512,10 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
             return False, ["Résultats de vérification illisibles."]
         if not run.get("head_sha") or tests.get("commit") != run["head_sha"] or not results:
             return False, ["Version vérifiée non établie."]
-        if any(not verification_finished(t) for t in results):
+        if any(not (verification_finished(t) or collection_proved(t)) for t in results):
             return False, ["Vérification incomplète ou non établie."]
+        if not any(verification_finished(t) for t in results):
+            return False, ["Aucun test ou contrôle exécuté : collecte seulement."]
         if all(t["status"] == "passed" for t in results):
             return True, []
         cle = (run.get("id"), run.get("head_sha"), getattr(self.runs, "proof_changes", {}).get(run["id"]))
@@ -2292,10 +2294,10 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
         results = tests.get("results")
         if not isinstance(results, list) or not all(isinstance(r, dict) for r in results):
             return False
-        from orchestrator import verification_finished
+        from orchestrator import collection_proved, launched, verification_finished
 
-        reels = [r for r in results if not r.get("tool")]
-        complet = bool(reels) and all(verification_finished(r) and not r.get("partial") for r in results)
+        reels = [r for r in results if not r.get("tool") and launched(r)]
+        complet = bool(reels) and all((verification_finished(r) or collection_proved(r)) and not r.get("partial") for r in results)
         a_jour = tests.get("commit") == head and review.get("commit") == head
         return complet and a_jour and review.get("verdict") in ("approved", "changes")
 
@@ -3432,10 +3434,13 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
 
         review = run["review"] or {}
         results = [r for r in (run["tests"] or {}).get("results") or [] if launched(r)]
-        reussis = max((int(n) for r in results if verification_finished(r) for n in re.findall(r"\b(\d+) passed", r.get("output") or "")), default=0)   # une suite peut en contenir une autre
+        comptes = [max((int(n) for n in re.findall(r"\b(\d+) passed", r.get("output") or "")), default=0)
+                   for r in results if verification_finished(r)]
+        comptes = [n for n in comptes if n]
+        reussis = max(comptes, default=0)   # une suite peut en contenir une autre
         issues = review.get("issues", [])
         criteres = review.get("criteria", [])
-        return {"tests": reussis or None, "verifications": sum(r["status"] == "passed" and verification_finished(r) for r in results), "lancees": len(results),
+        return {"tests": reussis or None, "tests_minimum": len(comptes) > 1, "verifications": sum(r["status"] == "passed" and verification_finished(r) for r in results), "lancees": len(results),
                 "bloquants": sum(i["severity"] == "blocking" for i in issues), "remarques": [i for i in issues if i["severity"] != "blocking"],
                 "graves": [i for i in issues if i["severity"] == "blocking"], "resume": review.get("summary", ""),
                 "remplis": [c for c in criteres if c["status"] == "met"], "ouverts": [c for c in criteres if c["status"] != "met"],
@@ -3448,7 +3453,7 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
         from orchestrator import collected_only
 
         if collected_only(result):
-            return "Collecte préalable"
+            return "Collecte demandée" if result.get("criterion_collection") is True else "Collecte préalable"
         command = result["command"].lower()
         if result.get("tool") and result["tool"].lower() != "compileall":
             return f"Analyse du code ({result['tool']})"
@@ -3467,11 +3472,11 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
 
     def anomalies(self, run: dict) -> list[tuple[str, str, str]]:
         """[(ce que c'est, commande et verdict, teinte)] : une seule source pour la synthèse et pour le volet « Anomalies »."""
-        from orchestrator import slower, timed_out, verification_finished
+        from orchestrator import collection_proved, slower, timed_out, verification_finished
 
         found = []
         for r in (run["tests"] or {}).get("results", []):
-            if r["status"] == "passed" and verification_finished(r):
+            if r["status"] == "passed" and (verification_finished(r) or collection_proved(r)):
                 continue
             verdict = self.engine._verdict(run, r)
             ancien = verdict.startswith("aucun")

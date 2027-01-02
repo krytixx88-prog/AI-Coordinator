@@ -2023,3 +2023,76 @@ def test_s4_windows_crlf_origin_can_prove_a_named_new_failure(monkeypatch, tmp_p
     result = fake._verify_in(None, run, tmp_path, [], [], Control(), None)[0]
     assert result['nouveaux'] == ['test_a.py::broken']
     assert not result.get('origine_non_verifiee')
+
+# A collection explicitly requested and proven is a check, never an executed test.
+def _requested_collection(**more):
+    command = 'python -m pytest --collect-only -q'
+    return {'command': command, 'argv': command.split(), 'status': 'passed', 'code': 0,
+            'criterion_collection': True, 'output': '1717 tests collected in 3.56s', **more}
+
+
+def _collection_desk():
+    from orchestrator import Orchestrator
+    desk = _bureau_fini('Intégré dans developpement.')
+    desk.engine._verdict = Orchestrator._verdict
+    desk.engine.shown_command = Orchestrator.shown_command
+    return desk
+
+
+def _collection_run(*results):
+    return _fini(tests={'commit': HEAD, 'results': list(results)}, commands=[], root='.', tools={})
+
+
+def test_requested_collection_green_with_real_tests_without_inflating_count():
+    desk = _collection_desk()
+    row = _requested_collection()
+    run = _collection_run(_done('passed', 3.0, output='28 passed in 1.0s'),
+                          row, _done('passed', 3.0, output='14 passed in 1.0s'))
+    assert desk.blocages(run)[0] == []
+    assert desk.zero_blocage(run, 0)
+    summary = desk.synthese(run)
+    assert (summary['ton'], summary['titre']) == ('status_ok', 'Intégrée à votre projet')
+    assert ('0 blocage.', 'status_ok') in summary['points']
+    assert desk.verification(run, row) == 'Collecte demandée'
+    stats = desk.controle(run)
+    assert (stats['tests'], stats['tests_minimum'], stats['lancees']) == (28, True, 2)
+
+
+def test_requested_collection_alone_does_not_establish_executed_tests_or_green_zero():
+    desk = _collection_desk()
+    row = _requested_collection()
+    run = _collection_run(row)
+    assert desk.blocages(run)[0] == []
+    assert not desk.zero_blocage(run, 0)
+    assert desk.controle(run)['tests'] is None
+    assert desk.controle(run)['lancees'] == 0
+    assert ('0 blocage.', 'status_ok') not in desk.synthese(run)['points']
+    step = {'kind': 'tests', 'state': 'completed', 'detail': {'resume': True, 'results': [row], 'text': 'preuve'}}
+    assert desk.explication(run, [step], step) == ('Collecte demandée réussie', 'status_ok', 'preuve')
+
+
+@pytest.mark.parametrize('change', [
+    {'criterion_collection': False}, {'criterion_collection': None}, {'code': 2},
+    {'output': 'aucune preuve'}, {'output': '1 error during collection\n1717 tests collected in 3.56s'},
+    {'enceinte': True}, {'status': 'timeout'}, {'incomplet': True},
+])
+def test_requested_collection_unproven_keeps_blocker(change):
+    desk = _collection_desk()
+    row = _requested_collection(**change)
+    run = _collection_run(_done('passed', 3.0, output='28 passed in 1.0s'), row)
+    assert desk.blocages(run)[0]
+    assert not desk.zero_blocage(run, 0)
+    assert desk.synthese(run)['ton'] == 'status_wait'
+    assert desk.controle(run)['tests'] == 28
+
+
+def test_requested_collection_structure_keeps_real_proof_and_rejects_collection_alone():
+    desk = _collection_desk()
+    row = _requested_collection()
+    test = _done('passed', 3.0, output='28 passed in 1.0s')
+    run = _collection_run(test, row)
+    assert desk._proven(run) == 'prouvé'
+    assert desk._echecs(run) == (True, [])
+    for run in (_collection_run(row), _collection_run(test, row | {'code': 2})):
+        assert desk._proven(run) == 'à vérifier'
+        assert desk._echecs(run)[0] is False

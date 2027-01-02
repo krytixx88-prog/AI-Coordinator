@@ -628,7 +628,7 @@ class CoordinationReportsMixin:
 
                 dit, entier = self.abrege(run)
                 from agents import ADVANCED
-                from orchestrator import advanced_review_for, tally, verification_finished
+                from orchestrator import advanced_review_for, collection_proved, launched, tally, verification_finished
                 tests = run.get("tests") or {}
                 results = tests.get("results") or []
                 waiting = run["waiting"]
@@ -637,7 +637,8 @@ class CoordinationReportsMixin:
                 if (waiting.get("level") == ADVANCED and waiting.get("write") is False
                         and run.get("head_sha") and run.get("head_sha") != run.get("base_sha")
                         and tests.get("commit") == run["head_sha"] and results
-                        and all(r.get("status") == "passed" and verification_finished(r) for r in results)
+                        and any(not r.get("tool") and launched(r) for r in results)
+                        and all(r.get("status") == "passed" and (verification_finished(r) or collection_proved(r)) for r in results)
                         and not advanced_review_for(run, steps)):
                     mesure = tally(results[0])[0] if len(results) == 1 else ""
                     preuve = (f"Tests de la mission : {mesure} sur la copie." if mesure
@@ -658,7 +659,7 @@ class CoordinationReportsMixin:
                 criteria = len(vu["remplis"]) + len(vu["ouverts"])
                 proof = f"Contrôle de {vu['agent']} : {len(vu['remplis'])}/{criteria} critères atteints." if criteria else f"Contrôle de {vu['agent']} obtenu."
                 if vu["tests"]:
-                    proof += f" {vu['tests']} tests réussis."
+                    proof += f" {'Au moins ' if vu.get('tests_minimum') else ''}{vu['tests']} tests réussis."
                 issues = [self._dit(i) for i in review["issues"][:2]]
                 return {"kind": "suspension", "title": "Contrôle approfondi obtenu · réserve à traiter", "live": False,
                         "action": "Préparer une correction", "entier": message,
@@ -787,7 +788,7 @@ class CoordinationReportsMixin:
 
         """Un échec en quatre réponses : nouveau ou non, corrigé ou non, la mission continue-t-elle, dois-je agir. Faits enregistrés seulement."""
 
-        from orchestrator import Orchestrator, collected_only, cut_text, incomplete_text, launched, slower, timed_out, verification_finished
+        from orchestrator import Orchestrator, collected_only, collection_proved, cut_text, incomplete_text, launched, slower, timed_out, verification_finished
 
 
 
@@ -796,7 +797,7 @@ class CoordinationReportsMixin:
         results = detail.get("results") or []
 
         rates = [r for r in results if r["status"] not in ("passed", "ready")
-                 or r["status"] == "passed" and not verification_finished(r)
+                 or r["status"] == "passed" and not (verification_finished(r) or collection_proved(r))
                  and (step["kind"] != "baseline" or not collected_only(r))]
 
         if step["state"] in ("completed", "skipped") and detail.get("resume") and step["kind"] in ("baseline", "tests"):
@@ -811,6 +812,8 @@ class CoordinationReportsMixin:
 
             if not rates and not any(launched(r) for r in results):
 
+                if results and all(collection_proved(r) for r in results):
+                    return "Collecte demandée réussie", "status_ok", detail["text"]
                 titre = "Collecte préalable" if results else "Aucun nouveau lancement"
 
                 return titre, "status_wait", detail["text"]
