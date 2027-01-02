@@ -684,6 +684,26 @@ def _require_revision(payload, question):
                               if line.split(' | ', 1)[0] != f'Q{number}']
 
 
+def comparison_revision_marker(number):
+    return f'Comparaison C{number} à réviser par le coordinateur : voies, décision ou preuve non établies.'
+
+
+def comparison_revision_questions(payload):
+    """Legacy synthetic questions, tied to the exact validator diagnostic.
+
+    This is a presentation/normalisation classification, not an answer to a
+    question. Stored older drafts retain their original blocking questions.
+    """
+    numbers = {m[1] for note in payload.get('assumptions', [])
+               if (m := re.fullmatch(r'Comparaison C(\d+) \(.+\) non concluante : voies, décision ou preuve à clarifier ; aucun gain démontré\.', note))}
+    found = {}
+    for index, question in enumerate(payload.get('questions', []), 1):
+        match = re.fullmatch(r"Souhaitez-vous conserver l[’']existant ou demander une révision de la comparaison C(\d+) \?", question)
+        if match and match[1] in numbers:
+            found[index] = comparison_revision_marker(match[1])
+    return found
+
+
 def _verify_comparisons(payload, refs, *, advisory_only=False):
     """Retain the alternatives and their reasons. Validate structure and
     provenance, never claim that a cited document proves a measured gain.
@@ -733,7 +753,13 @@ def _verify_comparisons(payload, refs, *, advisory_only=False):
             # on a contradictory or unproven comparison.
             if not advisory_only and (group['selected_invalid'] or len(selected) > 1
                                       or any(r['category'] != 'conserver' for r in selected)):
-                _require_revision(payload, f'Souhaitez-vous conserver l’existant ou demander une révision de la comparaison C{number} ?')
+                marker = comparison_revision_marker(number)
+                if marker not in payload['missing_sources']:
+                    payload['missing_sources'].append(marker)
+                # Preserve the approval barrier, but the coordinator must
+                # repair its own comparison; no artificial user decision.
+                # Defensive: if the model echoed the old question, the
+                # normalisation below removes it and only its choices.
         else:
             payload['assumptions'].append(f'Comparaison C{number} ({subject}) documentée ; '
                                           'les références citées ne prouvent pas à elles seules un gain.')
@@ -2061,7 +2087,10 @@ def _arbitrate_framing_payload(idea: str, payload: dict) -> dict:
     assumptions = list(payload.get("assumptions") or [])
     original_questions = payload.get("questions") or []
     renumbered = {}
+    comparisons = comparison_revision_questions(payload)
     for previous_number, q in enumerate(original_questions, 1):
+        if comparisons.get(previous_number) in payload.get('missing_sources', []):
+            continue
         q_clean = str(q).strip()
         if not q_clean:
             continue

@@ -30,7 +30,7 @@ def test_real_question_is_not_removed(tmp_path):
 def test_structural_request_does_not_get_routine_exception(tmp_path):
     payload, (rules, _) = _frame(tmp_path, routine, idea=IDEA.replace('corriger a.py', 'restructurer architecture de a.py'))
     assert 'Only for a structural choice or blockage' in rules
-    assert payload['questions'] and any('comparaison' in q for q in payload['questions'])
+    assert not payload['questions'] and any('Comparaison' in gap for gap in payload['missing_sources'])
 
 
 def test_malformed_step_cannot_hide_a_future_file(tmp_path):
@@ -47,4 +47,4 @@ def test_complex_level_is_not_lowered(tmp_path):
         p['etapes'] = ['1 | complex | 1 | a.py | T1']
     payload, _ = _frame(tmp_path, complex_plan)
     assert not payload['etapes'] or 'complex' in payload['etapes'][0]
-    assert payload['questions']
+    assert any('Comparaison' in gap for gap in payload['missing_sources'])

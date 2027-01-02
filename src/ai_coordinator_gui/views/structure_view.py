@@ -29,6 +29,7 @@ from ..widgets.icons import icon, pixmap
 from ..workers import TaskWorker
 from .dashboard_view import label, link, manques_texte, travail_texte, repere_texte
 from .scoping_view import sans_balises
+from workspace import documentary_roadmap
 
 # Chaque état garde son libellé ; sa teinte et son icône viennent de la règle commune du thème (D66) :
 # le même sens, la même icône, sur tous les écrans. Un ton inconnu reste neutre.
@@ -579,11 +580,19 @@ class StructureView(QWidget):
                          "Choisir un projet", lambda: self.navigate_requested.emit("projects"))
             return
         av = data.get("avancement") or {}
-        preview = data.get("roadmap_preview") or [] if not av.get("total") else []
+        preview = data.get("roadmap_preview") or []
+        documented, axes, doc_focus = documentary_roadmap(data["nodes"])
         self.roadmap_preview.setVisible(bool(preview))
         self.roadmap_preview_text.setText("\n".join(f"{i+1}. {repere_texte(row)}" for i,row in enumerate(preview)))
-        if preview:
-            # Un document est une source à consulter : ses extraits restent dans leur volet, jamais annoncés comme des étapes.
+        if documented and av.get("total"):
+            self.compact_work.setText(f"{plural(av['total'], 'étape')} du référentiel · {travail_texte(av)}")
+        elif documented:
+            groups = [n for n in documented if n.get("document_group")]
+            what = " · ".join(f"{n['label']} : {len(n['children'])}" for n in groups[:2])
+            self.compact_work.setText((what or f"{plural(sum(not n.get('document_group') for n in documented), 'repère documentaire')} à confirmer")
+                                      + " · aucune étape confirmée pour l'instant.")
+        elif preview:
+            # Un document est une source à consulter, pas une étape prouvée.
             self.compact_work.setText("Aucune étape confirmée pour l'instant.")
         elif kind in PROJECT_PHASE_LABELS and not av.get("total") and project.description:
             objective = sans_balises(project.description)
@@ -591,7 +600,7 @@ class StructureView(QWidget):
         else:
             self.compact_work.setText(travail_texte(av))
         coverage = data.get("couverture")
-        self.coverage_short.setText("Périmètre incomplet : seules les étapes connues sont affichées." if coverage == "incomplete" else
+        self.coverage_short.setText(("Périmètre incomplet : les repères ne sont pas des étapes validées." if documented else "Périmètre incomplet : seules les étapes connues sont affichées.") if coverage == "incomplete" else
                                     "Périmètre non mesuré." if coverage != "complete" else "")
         self.coverage_short.setVisible(coverage != "complete")
         visible = av.get("presentation") or av
@@ -606,6 +615,11 @@ class StructureView(QWidget):
             self.figure.setText(f"{montre} %")
             self.bar.setVisible(True)
             self.bar.setValue(montre)
+        elif documented:
+            self.progress.setText("Feuille de route · à confirmer")
+            self.figure.setText(plural(len(axes), "axe") + " documenté" + ("s" if len(axes) > 1 else "")
+                                if axes else "Feuille de route retrouvée")
+            self.bar.setVisible(False)
         elif projet is not None:
             # Des sections fondatrices ne sont citées par aucune étape, ou la couverture n'est pas mesurée :
             # un pourcentage dirait un périmètre complet. Les étapes répertoriées et les manques le remplacent.
@@ -651,11 +665,25 @@ class StructureView(QWidget):
         manques = manques_texte(data) if projet is not None else ""
         if data.get("couverture") == "incomplete" and not data.get("manquent") and not data.get("a_classer"):
             manques = ""  # absence de source ou d'un ancien énoncé
-        self.next_row.setVisible(bool(data.get("next")))
+        # A stale or absent confirmed next step does not conceal an explicitly
+        # written priority. Its button shows a documentary node, not a launch.
+        priorite_doc = bool(preview and documented and
+                            (not self._next_id or data.get("next_state") == "À actualiser"))
+        if priorite_doc:
+            first = preview[0]
+            source = f"{first['source']}:{first['line']}"
+            match = next((n for n in documented if any(c == "Sources" and source in v.split(" ; ")
+                                                       for c, v in n.get("lines", ()))), None)
+            self._next_id = match["id"] if match else doc_focus
+            excerpt = sans_balises(first["text"])
+            self.next_label.setText(f"Priorité documentée (à confirmer) : {excerpt[:135]}{'…' if len(excerpt) > 135 else ''}")
+            self.next_btn.setText("Voir la source" if match else "Voir la feuille de route")
+        else:
+            self.next_btn.setText("Voir le chantier")
+            self.next_label.setText(f"Prochaine étape : {data['next']}" +
+                                    (f" · {data['next_state']}" if data.get("next_state") else "") if data.get("next") else "")
         self.next_btn.setVisible(bool(self._next_id) and not closed)
         self.next_row.setVisible(bool(self._next_id) and not closed)
-        self.next_label.setText(f"Prochaine étape : {data['next']}" +
-                                (f" · {data['next_state']}" if data.get("next_state") else "") if data.get("next") else "")
         lignes = [manques] if manques else []
         if "exigences" in data:
             etat = {"complete": "complète sur les documents lus", "incomplete": "incomplète",
@@ -755,11 +783,8 @@ class StructureView(QWidget):
         changed = project.project_id != self._project or previous_lifecycle != self._lifecycle_state
         # A document hierarchy can be present alongside approved work. On entry,
         # show the whole roadmap, not a workflow-only filter concealing its axes.
-        def contient_axes(nodes):
-            return any(c["id"] == "route:documents" for n in nodes or ()
-                       if n["id"] == "route" for c in n["children"])
-        axes_documentaires = contient_axes(data["nodes"])
-        axes_a_ouvrir = axes_documentaires and (changed or not contient_axes(self._nodes))
+        axes_documentaires = bool(documented)
+        axes_a_ouvrir = axes_documentaires and (changed or not documentary_roadmap(self._nodes)[0])
         ouverture_connue = bool(av.get("ouvertes"))
         devenue_actionnable = ouverture_connue and not self._known_open
         self._known_open = ouverture_connue
@@ -790,7 +815,12 @@ class StructureView(QWidget):
         if self.tree.currentItem() is None:
             self.tree.setCurrentItem(self.tree.topLevelItem(0))
         self._filter_work()
-        if (changed or devenue_actionnable) and self._next_id:
+        if axes_a_ouvrir and doc_focus:
+            choix = next((i for i in self._items() if self._node(i)["id"] == doc_focus and not i.isHidden()), None)
+            if choix is not None:
+                self.tree.setCurrentItem(choix)
+                self.tree.scrollToItem(choix, QTreeWidget.ScrollHint.PositionAtTop)
+        elif (changed or devenue_actionnable) and self._next_id:
             choix = next((i for i in self._items() if self._node(i)["id"] == self._next_id and not i.isHidden()), None)
             if choix is not None:
                 parent = choix.parent()

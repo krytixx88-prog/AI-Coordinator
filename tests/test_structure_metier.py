@@ -322,3 +322,87 @@ def test_capability_table_keeps_identifier_and_readable_title(tmp_path):
     child = next(n for n in axis['children'] if n['label'].startswith('G1.1'))
     assert 'Decomposition en missions' in child['label']
     assert dict(child['lines'])['Preuve reelle'] == 'Deux essais'
+
+
+def test_canonical_roadmap_and_tasks_are_selected_before_limited_chantier_names(tmp_path):
+    from workspace import traces
+    for i in range(12):
+        write(tmp_path, f"docs/CHANTIER_{i:02}.md", "# Chantier")
+    write(tmp_path, "HANDOVER.md", "# Transmission")
+    for i in range(10):
+        write(tmp_path, f"docs/niveau_{i}/TODO.md", "# Autres travaux")
+    write(tmp_path, "docs/ROADMAP.md", "# Feuille de route")
+    write(tmp_path, "TASKS.md", "# Tâches")
+    names = traces(tmp_path, limit=3)["route"]
+    assert names[:2] == ["TASKS.md", "docs/ROADMAP.md"]
+    assert names[-1].startswith("et ") and "HANDOVER.md" not in names[:3]
+
+
+def test_documented_tasks_sections_resume_blank_table_rows_with_exact_provenance(tmp_path):
+    text = ("# Tâches\n\n## Prochaines étapes du joueur\n"
+            "1. Consolider le moteur\n2. Préparer le contrôle\n\n"
+            "## Chantiers ouverts\n"
+            "| Chantier | État et suite |\n|---|---|\n"
+            "| Test Lab | Priorité confirmée le 23/12, 5/11 preuves |\n\n"
+            "| Fiabilisation | 3/11 cas, à vérifier |\n\n"
+            "| Une seule cellule isolée |\n\n"
+            "Un paragraphe interrompt le tableau.\n"
+            "| Ligne sans en-tête | Non interprétée |\n"
+            "## Plus tard\n- Ancien plan suspendu.")
+    write(tmp_path, "TASKS.md",text)
+    roots = document_tree(tmp_path, {"route": ["TASKS.md"]})["route"]
+    groups = {n["label"]: n for n in roots if n.get("document_group")}
+    assert [n["label"] for n in groups["Prochaines étapes du joueur"]["children"]] == [
+        "Consolider le moteur", "Préparer le contrôle"]
+    chantier = groups["Chantiers ouverts"]["children"]
+    assert [n["label"] for n in chantier] == ["Test Lab", "Fiabilisation"]
+    assert all(n["state"] == DOC_STATE for n in chantier)
+    assert lines(chantier[0])["Sources"] == "TASKS.md:10"
+    assert lines(chantier[1])["Sources"] == "TASKS.md:12"
+    assert "5/11 preuves" in lines(chantier[0])["État déclaré par le document"]
+    assert {"Test Lab", "Fiabilisation"} <= {n["label"] for n in walk(roots)}
+    assert len({n["id"] for n in walk(roots)}) == len(list(walk(roots)))
+    assert not any("Ligne sans en-tête" in n["label"] or "cellule isolée" in n["label"] or
+                   "Ancien plan" in n["label"] for n in walk(roots))
+
+
+def test_roadmap_preview_recognizes_explicit_order_of_work(tmp_path):
+    from workspace import roadmap_preview
+    write(tmp_path, "ROADMAP.md", "# Feuille de route\n\n## Ordre de travail à suivre\n\n"
+                                   "1. **G1/G2 — Fiabiliser le parcours.** Conserver les preuves.\n"
+                                   "2. **G3 — Apprendre.** Vérifier le rappel.\n")
+    rows = roadmap_preview(tmp_path, {"route": ["ROADMAP.md"]})
+    assert [row["line"] for row in rows] == [5, 6]
+    assert rows[0]["text"].startswith("G1/G2")
+
+
+def test_incompatible_fence_does_not_expose_embedded_tasks(tmp_path):
+    write(tmp_path, "TASKS.md", "# Tâches\n## Prochaines étapes\n"
+                                "- Travail réel A\n\n````md\n~~~\n"
+                                "- Faux avec un autre délimiteur\n```\n"
+                                "- Faux avec une clôture courte\n````\n"
+                                "- Travail réel B\n")
+    route = document_tree(tmp_path, {"route": ["TASKS.md"]})["route"]
+    labels = [n["label"] for n in walk(route)]
+    assert "Travail réel A" in labels and "Travail réel B" in labels
+    assert not any("Faux" in label for label in labels)
+
+
+def test_document_group_title_uses_same_redaction_and_bound_as_other_nodes(tmp_path):
+    from ai_coordinator.executor.report import redact_secrets
+    marker = "sk-"+"A"*48
+    title="Chantiers ouverts "+marker+" "+"x"*230
+    assert marker not in redact_secrets(title)
+    write(tmp_path, "TASKS.md", "# Tâches\n## "+title+"\n- Premier travail\n- Deuxième travail\n")
+    route=document_tree(tmp_path, {"route":["TASKS.md"]})["route"]
+    group=next(n for n in route if n.get("document_group"))
+    assert len(group["label"])<=180 and marker not in group["label"]
+    assert len(list(walk(route)))<=PREVIEW_NODES
+
+
+def test_false_fence_suffix_is_not_a_roadmap_priority(tmp_path):
+    from workspace import roadmap_preview
+    write(tmp_path, "TASKS.md", "# Tâches\n## Prochaines étapes\n- Réel A\n```md\n```suffixe\n- Faux\n```\n- Réel B\n")
+    found = {"route": ["TASKS.md"]}
+    assert [r["text"] for r in roadmap_preview(tmp_path, found)] == ["Réel A", "Réel B"]
+    assert not any(n["label"] == "Faux" for n in walk(document_tree(tmp_path, found)["route"]))

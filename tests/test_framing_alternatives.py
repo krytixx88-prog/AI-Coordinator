@@ -51,7 +51,7 @@ def test_three_distinct_paths_and_rejected_reasons_are_retained(tmp_path, compac
 ])
 def test_incomplete_or_conflicting_comparison_cannot_choose_changed_option(tmp_path, bad):
     store, fid, p, _ = draft(tmp_path, bad)
-    assert p['questions'] and any('comparaison' in q.lower() for q in p['questions'])
+    assert not p['questions'] and any('Comparaison' in q for q in p['missing_sources'])
     assert any('non concluante' in note.lower() for note in p['assumptions'])
     with pytest.raises(ValueError):
         store.decide_framing(fid, 'approved', 'moi', 'ok')
@@ -86,7 +86,7 @@ def test_conflicting_comparison_cannot_inherit_preselected_buttons(tmp_path):
     store, fid, p, _ = draft(tmp_path, [VOIES[2].replace('à tester', 'retenue')],
                             ask=[question], choices=['Q1 | recommander | Oui | adopter',
                                                      'Q1 | alternative | Non | garder'])
-    assert p['questions'] == [question] and not p['choices']
+    assert not p['questions'] and not p['choices'] and any('Comparaison' in q for q in p['missing_sources'])
     with pytest.raises(ValueError):
         store.decide_framing(fid, 'approved', 'moi', 'ok', {1: 'Oui'})
 
@@ -179,3 +179,18 @@ def test_explicit_successive_missions_cannot_be_collapsed_into_lots(tmp_path, co
     else:
         assert not p['lots'] and not p['etapes']
         assert any('missions suivantes' in q for q in p['assumptions'])
+
+
+def test_internal_comparison_failure_keeps_real_question_and_its_own_choices(tmp_path):
+    question = 'Souhaitez-vous conserver l’existant ou demander une révision de la comparaison C1 ?'
+    real = 'Quel format de sortie souhaitez-vous ?'
+    store, fid, p, _ = draft(tmp_path, [VOIES[2].replace('à tester', 'retenue')],
+                              ask=[question, real], choices=['Q1 | recommander | Oui | adopter',
+                                                            'Q1 | alternative | Non | garder',
+                                                            'Q2 | recommander | CSV | simple',
+                                                            'Q2 | alternative | JSON | structuré'])
+    assert p['questions'] == [real] and all(line.startswith('Q1 |') for line in p['choices'])
+    assert {line.split(' | ')[2] for line in p['choices']} == {'CSV', 'JSON'}
+    assert any('Comparaison C1' in gap for gap in p['missing_sources'])
+    with pytest.raises(ValueError):
+        store.decide_framing(fid, 'approved', 'moi', 'ok', {1:'CSV'})

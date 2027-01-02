@@ -132,3 +132,36 @@ def test_resume_ne_melange_pas_reperes_documentaires_et_etapes():
     node = dict(id="route", runs=[], children=[
         leaf("M1", "Prouv\u00e9 par une mission"), leaf("doc1", DOC_STATE), leaf("document:fichier", "Source")])
     assert ReferenceTree.resume(node) == "1 \u00e9tape : 1 v\u00e9rifi\u00e9e, 0 d\u00e9clar\u00e9e, 0 avec r\u00e9serves \u00b7 2 rep\u00e8res documentaires hors avancement"
+
+
+@pytest.mark.parametrize("width,height", [(960,640),(1240,800)])
+def test_priorites_documentaires_du_projet_visible_sans_creer_mission(gui,width,height):
+    from ai_coordinator_gui.views.structure_view import StructureView
+    (gui.root / "TASKS.md").write_text(
+        "# Tâches\n\n## Prochaines étapes du joueur\n1. Reprendre le routage\n2. Contrôler le débit\n\n"
+        "## Chantiers ouverts\n| Chantier | État |\n|---|---|\n| Test Lab | À tester |\n\n| Implantation | Déclaré posé |\n",
+        encoding="utf8")
+    gui.sh(gui.root,"add","--","TASKS.md")
+    gui.sh(gui.root,"commit","-m","roadmap")
+    project=gui.vm.get_active_project()
+    workspace=gui.vm.coordination.workspace(project.coordination_id,project.root_path)
+    data=workspace["structure"]
+    fresh=StructureView()
+    try:
+        fresh.update_structure(project,data)
+        fresh.resize(width-204,height);fresh.show()
+        for _ in range(4):gui.app.processEvents()
+        assert "Feuille de route retrouvée" == fresh.figure.text()
+        assert "aucune étape confirmée" in fresh.compact_work.text()
+        assert "Reprendre le routage" in fresh.next_label.text()
+        assert fresh.next_btn.text()=="Voir la source"
+        groups={fresh._node(i)["label"]:i for i in fresh._items()
+                if fresh._node(i).get("document_group")}
+        assert list(groups)==["Prochaines étapes du joueur","Chantiers ouverts"]
+        assert all(not x.isHidden() for x in groups.values())
+        fresh.next_btn.click()
+        assert fresh._node(fresh.tree.currentItem())["label"]=="Reprendre le routage"
+        assert not data["avancement"]["total"]
+        assert gui.prompts==[] and gui.vm.coordination.runs.runs()==[]
+    finally:
+        fresh.close();fresh.deleteLater()

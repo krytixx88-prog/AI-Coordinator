@@ -224,6 +224,23 @@ def traces(root, limit=8):
     for phase, pattern in TRACES:
         plain = lambda n: ''.join(c for c in unicodedata.normalize('NFD', n) if not unicodedata.combining(c)).upper()
         names = [n for n in texts if re.search(pattern, plain(n))]
+        if phase == 'route':
+            # A bounded inventory must not spend its budget on handovers and
+            # alphabetically earlier chantier files before the actual plan.
+            def route_rank(name):
+                stem = plain(PurePosixPath(name).stem).lower()
+                order = (0 if stem in ('tasks', 'todo', 'backlog') else
+                         1 if stem in ('roadmap', 'feuille-de-route', 'feuille_de_route', 'feuille de route') else
+                         3 if 'handover' in stem else 2)
+                return order, name.count('/'), name.casefold()
+            names.sort(key=route_rank)
+            # If both families exist, reserve one slot for each before
+            # filling the rest. A deep forest of TODO files must not crowd
+            # out the roadmap, nor the roadmap crowd out current tasks.
+            lead = [next((n for n in names if route_rank(n)[0] == group), None)
+                    for group in (0, 1)]
+            lead = [n for n in lead if n is not None]
+            names = lead + [n for n in names if n not in lead]
         found[phase] = names[:limit] + ([f'et {len(names) - limit} autres'] if len(names) > limit else [])
     code = [n for n in kept if PurePosixPath(n).suffix.lower() in CODE]
     tests = [n for n in code if re.search(r'(^|/)tests?/|(^|/)test_|[._]test\.|\.spec\.', n)]
@@ -243,6 +260,25 @@ def traces(root, limit=8):
 # Every node says where it was read (file:line) and stays "à confirmer": it is a clue, never a validated reference.
 
 DOC_STATE = 'Documenté, à confirmer'
+
+def documentary_roadmap(nodes):
+    """Return display-only source nodes, explicitly identified axes and a preferred focus.
+    None of these become a confirmed step or a progress count."""
+    route = next((node for node in nodes or () if node['id'] == 'route'), None)
+    if route is None:
+        return [], [], None
+    roots = [n for n in route['children'] if n['state'] == DOC_STATE]
+    flat, stack = [], list(reversed(roots))
+    while stack:
+        node = stack.pop()
+        flat.append(node)
+        stack.extend(reversed(node['children']))
+    evidence = [n for n in flat if n['id'] != 'route:documents']
+    axes = [n for n in evidence if ('Rôle', 'Axe principal') in n.get('lines', ())]
+    focus = roots[0]['id'] if roots else None
+    return evidence, axes, focus
+
+
 DOC_SUFFIXES = ('.md', '.txt', '.rst', '.adoc')
 DOC_BYTES, PER_PHASE, PREVIEW_NODES = 65536, 8, 120
 MARKUP = re.compile(r'!?\[([^\]]*)\]\([^)]*\)|\*\*|__|`')
@@ -254,7 +290,7 @@ MODAL = re.compile(r"\b(doit|doivent|devra|devront|jamais|interdit\w*|obligatoir
                    r"n'est pas|must|shall|never|required|forbidden)\b")
 STATE_COLUMN = re.compile(r'etat|statut|status|situation|avancement|progress')
 UPCOMING = re.compile(r'\b(?:prochain|a faire|reste|todo|backlog|priorit|en cours|suite|next|chantier|lot|jalon|etape|'
-                      r'phase|objectif)')
+                      r'phase|objectif|ordre de travail|travaux a traiter)')
 PAST = re.compile(r'\b(?:historiqu\w*|archiv\w*|ancien\w*|obsolete\w*|deprecie\w*|legacy|abandonne\w*|journal|changelog)\b'
                   r'|\b(?:etat|situation|bilan|point|statut)\b.*\b(?:au|du|en)\s+\d|\b\d{4}-\d{2}-\d{2}\b'
                   r'|\b\d{1,2}/\d{1,2}/\d{2,4}\b')
@@ -316,16 +352,27 @@ def _scan(lines):
     """Entries in document order: headings, bullets, table rows and prose, each with its line and its context.
 
     kind: 'titre', 'item', 'ligne' (table row, with the header of its columns) or 'texte'. Code blocks are skipped."""
-    out, fence, ctx, lead, head = [], False, '', '', None
+    out, fence, ctx, lead, head, table_gap = [], None, '', '', None, False
     for number, line in enumerate(lines, 1):
         bare = line.strip()
-        if bare.startswith(('```', '~~~')):
-            fence = not fence
+        mark = re.match(r'^ {0,3}(`{3,}|~{3,})', line)
+        if mark:
+            token = mark.group(1)
+            if fence is None:
+                fence = token
+                head, table_gap = None, False
+            elif (token[0] == fence[0] and len(token) >= len(fence)
+                  and not line[mark.end():].strip()):
+                fence = None
+                head, table_gap = None, False
+            continue
+        if fence is not None:
             continue
         if not bare:
-            head = None                                # a blank line ends a table
-            continue
-        if fence:
+            # Some real task documents separate rows of the same table with
+            # blank lines. Only keep a header across such a gap when the
+            # following row has exactly the same columns and no new header.
+            table_gap = head is not None
             continue
         title = HEADING.match(line)
         if title:
@@ -337,14 +384,17 @@ def _scan(lines):
             following = lines[number].strip() if number < len(lines) else ''
             if not set(bare) - set('|-: '):
                 continue
-            if head is None and following.startswith('|') and not set(following) - set('|-: '):
-                head = cells
+            if following.startswith('|') and not set(following) - set('|-: '):
+                head, table_gap = cells, False
                 continue
+            if table_gap and head is not None and len(cells) != len(head):
+                head = None
+            table_gap = False
             if head is not None and any(cells):
                 out.append({'line': number, 'kind': 'ligne', 'level': 0, 'text': ' | '.join(c for c in cells if c),
                             'cells': cells, 'header': head, 'ctx': ctx, 'lead': lead})
             continue
-        head = None
+        head, table_gap = None, False
         item = BULLET.match(line)
         if item and item[2].strip():
             out.append({'line': number, 'kind': 'item', 'level': 0, 'text': _clean(item[2]), 'mark': item[1],
@@ -609,6 +659,12 @@ def document_tree(root, found):
 
         # Two passes so that a long list of loose items can never crowd out the identified objectives that follow it.
         route_names = sorted(names('route'), key=lambda name: PurePosixPath(name).stem.casefold() != 'roadmap')
+        section_title = re.compile(r'^(?:prochain(?:es|s)?\s+(?:etapes?|actions?|chantiers?)|priorites|chantiers ouverts|travaux a traiter)\b')
+        group_slots = min(4, max(0, budget[0] - 1), sum(
+            e['kind'] == 'titre' and bool(section_title.search(_plain(e['text'])))
+            for name in route_names if PurePosixPath(name).stem.casefold() in ('tasks', 'todo', 'backlog')
+            for e in entries(name)))
+        budget[0] -= group_slots
         for loose in (False, True):
             for name in route_names:
                 if IGNORED_DOCS.match(PurePosixPath(name).name):
@@ -709,6 +765,37 @@ def document_tree(root, found):
                 cited = {w for w in re.findall(r'\b[A-Z]{1,3}\d{1,2}\b', n['label']) if w in names_of}
                 (names_of[cited.pop()]['children'] if len(cited) == 1 else rest).append(n)
             top[:] = axes + rest
+        if not explicit_axes:
+            # Preserve the author's explicitly named current task sections,
+            # instead of mixing priorities and open chantiers with loose
+            # reference entries. The original source nodes stay exactly once.
+            # Cross-references retain all citations and their own children.
+            groups = []
+            remaining = list(top)
+            for name in route_names:
+                if PurePosixPath(name).stem.casefold() not in ('tasks', 'todo', 'backlog'):
+                    continue
+                section = None
+                sections = {}
+                for e in entries(name):
+                    if e['kind'] == 'titre':
+                        section = (e['line'], e['text']) if section_title.search(_plain(e['text'])) else None
+                    elif section and e['kind'] in ('item', 'ligne'):
+                        sections.setdefault(section, []).append(f"{name}:{e['line']}")
+                for (line, title), refs in sections.items():
+                    refs = set(refs)
+                    children = [n for n in remaining if any(c == 'Sources' and refs.intersection(v.split(' ; '))
+                                                             for c, v in n['lines'])]
+                    if len(children) < 2 or len(groups) >= group_slots:
+                        continue
+                    remaining = [n for n in remaining if n not in children]
+                    group = {'id': f'route:section:{name}:{line}', 'label': _clip(redact_secrets(title), 180),
+                             'state': DOC_STATE, 'tone': 'none', 'runs': [], 'children': children,
+                             'document_group': True,
+                             'lines': [('Sources', f'{name}:{line}'),
+                                       ('État', 'Énoncés écrits dans ce document, à confirmer ; aucun acquis déduit.')]}
+                    groups.append(group)
+            top[:] = groups + remaining
         return top[:PREVIEW_NODES]
 
     if budget[0] > 0 and (rows := roadmap()):
@@ -736,7 +823,7 @@ def roadmap_preview(root, found, limit=3):
         stem = PurePosixPath(name).stem.casefold()
         return (0 if stem in ('tasks', 'todo') else 1 if stem in ('roadmap','plan') else 2, name.count('/'), name.casefold())
     heading = re.compile(r'^ {0,3}(#{1,6})[ \t]+(.+?)\s*#*\s*$')
-    upcoming = re.compile(r'\b(?:prochain(?:es|s)?\s+(?:etapes?|actions?|chantiers?)|priorites|a faire|reste a faire|next steps|todo)\b')
+    upcoming = re.compile(r'\b(?:prochain(?:es|s)?\s+(?:etapes?|actions?|chantiers?)|priorites|a faire|reste a faire|next steps|todo|ordre de travail|travaux a traiter)\b')
     aside = re.compile(r'\b(?:historique|archives?|ancien(?:nes?)?|suspendu(?:es?)?|plus tard)\b')
     bullet = re.compile(r'^ {0,3}(?:[0-9]+[.)]\s+|[-*+]\s+)(?:\[([ xX])\]\s+)?(.+)')
     limit = min(3, max(0, limit)) if type(limit) is int else 3
@@ -766,7 +853,7 @@ def roadmap_preview(root, found, limit=3):
             if mark:
                 token=mark.group(1)
                 if fence is None: fence=token
-                elif token[0]==fence[0] and len(token)>=len(fence): fence=None
+                elif token[0]==fence[0] and len(token)>=len(fence) and not line[mark.end():].strip(): fence=None
                 continue
             if fence:
                 continue

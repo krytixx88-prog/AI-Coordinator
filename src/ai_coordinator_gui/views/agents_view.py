@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import math
+import re
+
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -11,6 +14,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QMessageBox,
+    QProgressBar,
     QPushButton,
     QScrollArea,
     QSizePolicy,
@@ -72,8 +76,32 @@ def _texte(value: str, role: str = "") -> QLabel:
     return label
 
 
+def _quota_context(agent: dict, gauges: list) -> list[str]:
+    """Provenance of what the service actually reported, not a new account probe."""
+    if not agent["enabled"]:
+        return []
+    ident = agent["id"]
+    if ident == "claude":
+        if gauges:
+            date = re.search(r"Quota lu à sa dernière réponse, le (\d{2}/\d{2} à \d{2}:\d{2})", agent["detail"])
+            when = f" le {date.group(1)}" if date else " (date non communiquée)"
+            source = f"Quota historique, dernière réponse{when}. L’usage depuis est inconnu."
+        else:
+            source = "Quota actuel non communiqué par Claude ; la connexion seule ne suffit pas."
+        return [source, "Supplément du compte : état actuel non vérifiable via Claude."]
+    if ident == "codex":
+        source = ("Quota : dernier relevé direct du fournisseur, actualisable sans appel IA." if gauges else
+                  "Quota non communiqué pour l’instant.")
+        return [source, "Supplément du compte : non confirmé par cet écran ; le moteur applique sa protection."]
+    if ident == "opencode":
+        return ["Quota non chiffré : limite gratuite connue au refus."]
+    if ident == "ollama":
+        return ["Exécution locale, sans quota fournisseur."]
+    return ["Quota : dernier relevé communiqué." if gauges else "Quota non communiqué."]
+
+
 class AgentsView(QWidget):
-    NOTE = "Abonnements, modèles gratuits et votre PC seulement : aucune API payante."
+    NOTE = "Abonnements, offres gratuites et modèles locaux. Un supplément de compte n’est pas présumé nul."
 
     def __init__(self, viewmodel: CoordinatorViewModel) -> None:
         super().__init__()
@@ -314,7 +342,7 @@ class AgentsView(QWidget):
         text.addWidget(_texte(f"{agent['label']} · {agent['provider']}" + (f"  ·  {agent['mode']}" if agent["mode"] else ""), "cardTitle"))
         text.addWidget(_texte(capacites(agent), "subtitle"))
         action = action_reelle(agent)
-        gauges = quotas(agent["quota"])
+        gauges = [g for g in quotas(agent["quota"]) if math.isfinite(g[1])] if agent["enabled"] else []
         # Une IA prête ne montre que son usage, sa limite et son quota ; une IA en attente dit d'abord ce qui manque.
         limite = agent["note"].split(". ", 1)[0].rstrip(".") + "." if agent["note"] else ""
         shown = [agent["detail"] if key in ("configurer", "autoriser") else "", limite]
@@ -322,10 +350,28 @@ class AgentsView(QWidget):
         for value in shown:
             if value:
                 text.addWidget(_texte(value, "muted"))
-        for gauge in gauges:
-            text.addWidget(jauge(*gauge))
+        for value in _quota_context(agent, gauges):
+            text.addWidget(_texte(value, "muted"))
+        if agent["enabled"]:
+            for window in (agent["quota"] or "").split(" · "):
+                if "utilisation non communiquée" in window:
+                    text.addWidget(_texte(window, "muted"))
+        for name, used, when in gauges:
+            # The existing gauge shows the share consumed. Label the complement
+            # explicitly and keep the renewal date on its own wrapping line.
+            remaining = f"{max(0, 100 - round(used))} % restant"
+            gauge = jauge(name, used, remaining)
+            # The shared gauge's right label is normally single-line. Permit
+            # wrapping here so the additional remaining quota never widens the page.
+            for label in gauge.findChildren(QLabel):
+                if label.text().endswith(remaining):
+                    label.setWordWrap(True)
+            gauge.findChild(QProgressBar).setAccessibleName(f"{name} : {used:.0f} % utilisé, {remaining}")
+            text.addWidget(gauge)
+            if when:
+                text.addWidget(_texte(when, "muted"))
         more = self._pli(agent["label"], "Détails")
-        quota = "" if gauges else f"Quota : {agent['quota']}"
+        quota = ("Quota : non vérifié" if not agent["enabled"] else "" if gauges else f"Quota : {agent['quota']}")
         for value in ("" if agent["note"] in shown else agent["note"], hint, agent["access"], "" if agent["detail"] in shown else agent["detail"], quota, agent.get("proof", ""),
                       *agent["models"], *agent["facts"]):
             if value:
@@ -366,7 +412,9 @@ class AgentsView(QWidget):
         if action["kind"] == "verifier":
             if self._runner.busy() or QMessageBox.question(
                     self, f"Vérifier : {agent['label']}", f"{action['hint']}\n\nC'est un vrai appel à cette IA : il compte dans son quota. "
-                    "Aucun paiement n'est demandé par AI Coordinator.\n\nPoser la question ?",
+                    "Aucun paiement n'est demandé par AI Coordinator."
+                    + (" Votre abonnement peut toutefois prévoir un supplément, dont l’absence n’est pas confirmée ici."
+                       if agent["mode"] == "Abonnement existant" else "") + "\n\nPoser la question ?",
                     QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                     QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
                 return

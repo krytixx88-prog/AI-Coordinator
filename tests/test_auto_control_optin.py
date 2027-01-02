@@ -133,12 +133,25 @@ def test_checkbox_never_carries_consent_to_a_new_framing_or_hidden_control(case)
     assert view.controle_auto.isHidden()
 
 
+def _standard_review_fixture(service, run_id):
+    """The scripted delivery is truly advanced; represent a historical standard independent review instead."""
+    from agents import ADVANCED, STANDARD
+    run = service.runs.run(run_id)
+    assert service.advanced_review(run_id, run=run)
+    step, = [s for s in service.runs.steps(run_id) if s["kind"] == "review"]
+    assert step["level"] == ADVANCED and run["review"]["independent"] is True
+    service.runs.update_step(step["id"], level=STANDARD)
+    service.runs.update_run(run_id, review=run["review"] | {"effective_level": STANDARD})
+    assert not service.advanced_review(run_id)
+
+
 def test_pending_consent_can_be_withdrawn_before_a_timer_exists(case):
     service = case.vm.coordination
     case.envoyer("Clarifier add")
     case.view.confirmer_btn.click()
     run = service.runs.runs()[0]
     case.attendre(lambda: not service.executing(run["id"]))
+    _standard_review_fixture(service, run["id"])
     missions = case.win.missions_view
     case.win.navigate_to("missions")
     missions.ouvrir(run["id"])
@@ -184,6 +197,7 @@ def test_control_agreement_and_withdrawal_stay_visible_at_top_of_missions(case, 
     case.view.confirmer_btn.click()
     run = service.runs.runs()[0]
     case.attendre(lambda: not service.executing(run["id"]))
+    _standard_review_fixture(service, run["id"])
     view = case.win.missions_view
     case.win.navigate_to("missions")
     view.ouvrir(run["id"])

@@ -40,6 +40,60 @@ from ..workers import TaskRunner
 
 DEEPEN = ("Approfondis ta réflexion : vérifie tes hypothèses dans le code, compare d'autres "
           "solutions et signale ce que tu avais sous-estimé.")
+RETRY_FRAMING = ("Relis les sources de ma demande et corrige la proposition. "
+                 "Donne les critères et les étapes nécessaires, sans lancer de mission.")
+# Exact labels emitted by reflection and the local catalogue/quick-action readers.
+_LOCAL_FACTS = {"inventaire local en lecture seule", "documents inchangés, non relus",
+                "taille conseillée", "dépôt distant", "IA gratuites autorisées", "IA avancées"}
+_LOCAL_FACTS.update("faits mesurés : " + name for name in (
+    "technologies", "fichiers prioritaires", "tests", "changements récents", "branches",
+    "documents", "éléments locaux", "éléments trouvés par leur nom", "recherche publique"))
+_LOT_REASONS = {"budget de nouveaux lots atteint, à reprendre", "réponse inutilisable",
+                "réponse rejetée par le fournisseur ou son adaptateur", "limite de découpage atteinte",
+                "contexte insuffisant pour le lot minimal", "champs de réponse incomplets ou invalides",
+                "références absentes ou hors du lot", "notes d’analyse non substantielles"}
+
+
+def cadrage_gaps(payload: dict) -> tuple[list[str], list[str], bool]:
+    """Recognise only existing extractor markers; mixed gaps still need real input."""
+    from framing import comparison_revision_questions
+    # Older saved reports still carry the validator's blocking question.
+    # Classify its exact diagnostic without changing the saved payload or
+    # renumbering real choices in the view.
+    internal, external = list(comparison_revision_questions(payload).values()), []
+    for value in payload.get("missing_sources", []):
+        if re.fullmatch(r"Comparaison C\d+ à réviser par le coordinateur : voies, décision ou preuve non établies\.", value):
+            if value not in internal:
+                internal.append(value)
+            continue
+        match = re.fullmatch(r"(.+) : lot (\S+) non analysé \((.+)\)", value)
+        legacy = re.fullmatch(r"(.+): non analysé \(limite locale de \d+ lots\)", value)
+        ref = match[1] if match else legacy[1] if legacy else ""
+        local = (ref in _LOCAL_FACTS or bool(re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?:.+", ref))
+                 or bool(re.fullmatch(r"catalogue:sha256:[0-9a-f]{64}", ref)))
+        if local and (legacy or match and match[3].replace(chr(39), "’") in _LOT_REASONS):
+            internal.append(value)
+        else:
+            external.append(value)
+    partial = (bool(internal) or any(v.startswith("Consolidation locale déterministe après découpage en ")
+               for v in payload.get("assumptions", [])) and not (payload.get("lots") or payload.get("method")))
+    incomplete = not external and (partial or not payload.get("acceptance") and bool(payload.get("lots") or payload.get("method")))
+    return internal, external, incomplete
+
+
+
+def _user_questions(payload):
+    from framing import comparison_revision_questions
+    blocked = comparison_revision_questions(payload)
+    return [n for n in range(1, len(payload.get("questions", [])) + 1) if n not in blocked]
+
+
+def _user_waiting(payload, answers):
+    from decisions import state
+    waiting, revise = state(payload, answers)
+    return [n for n in waiting if n in _user_questions(payload)], revise
+
+
 VERDICTS = {"favorable": "Favorable", "reserve": "Avec réserves", "defavorable": "Défavorable"}
 # Toujours visibles, jamais dans les détails.
 VISIBLE = ("objective", "questions", "choices", "missing_sources", "exclusions", "risks", "assumptions")
@@ -471,6 +525,9 @@ class ScopingView(QWidget):
             now, famille = 0, "running"
         elif self._dernier["decision"] == "approved" and not self._seul:
             now, famille = 3, "success"
+        elif (self._dernier["decision"] is None and not _user_questions(self._dernier["payload"])
+              and cadrage_gaps(self._dernier["payload"])[2]):
+            now, famille = 1, "warning"
         else:
             now, famille = 2, "success" if self._dernier["decision"] == "approved" or not self._bloque and not self._seul else "warning"
         self.parcours.setVisible(self._projet is not None)
@@ -605,13 +662,15 @@ class ScopingView(QWidget):
         rule.setObjectName("HairlineH")
         column.addWidget(rule)
         lots = payload.get("lots") or []
+        internes, externes, reprendre = cadrage_gaps(payload)
+        comparaison_incomplete = any(v.startswith("Comparaison C") for v in internes)
         seul = re.sub(r"^\s*(?:étape\s+)?\d+\s*[.):]\s*", "", service.lot_title(lots[0]), flags=re.I) if service and len(lots) == 1 else ""
-        column.addWidget(_text(sans_balises(seul) or titre(cadrage["idea"], 200), style=f"font-size: 16px; font-weight: 600;"
+        column.addWidget(_text(sans_balises(seul) or titre(cadrage["idea"], 85 if comparaison_incomplete and cadrage["decision"] is None else 200), style=f"font-size: 16px; font-weight: 600;"
                                                                                        f" color: {PALETTE['text_primary']};"))
         if seul:
             column.addWidget(_text("Votre demande : " + titre(cadrage["idea"], 120), role="subtitle"))
         # Le même premier regard que pour une mission finie : la conclusion, le résultat attendu, puis ce que l'utilisateur doit faire.
-        ouvertes, manque = len(payload["questions"]), bool(payload["missing_sources"] or not payload["acceptance"])
+        ouvertes, manque = len(_user_questions(payload)), bool(internes or payload["missing_sources"] or not payload["acceptance"])
         fondations = not ouvertes and not manque and not lots and bool(payload.get("method"))      # même règle que le bouton
         prete = not ouvertes and not manque and lots
         doutes = hypotheses(payload.get("assumptions") or []) if lots else {"user": []}
@@ -619,12 +678,16 @@ class ScopingView(QWidget):
         if cadrage["decision"] is None:
             synthese = Synthese()
             synthese.montrer({"ton": "status_ok" if prete else "status_wait" if fondations or ouvertes or manque else "accent", "volet": "", "points": [],
-                              "titre": "Prête à confirmer" if prete else "Fondations à valider" if fondations else "Votre réponse est attendue" if ouvertes or manque else "Réponse à lire",
-                              "resultat": sans_balises(payload["objective"]),
+                              "titre": "Prête à confirmer" if prete else "Fondations à valider" if fondations else "Votre réponse est attendue" if ouvertes else "Analyse à reprendre" if reprendre else "Sources à vérifier" if externes else "Proposition incomplète" if manque else "Réponse à lire",
+                              "resultat": ("La comparaison proposée n'est pas établie ; le coordinateur doit corriger son analyse." if comparaison_incomplete else
+                                           "Les sources locales n'ont pas toutes été analysées ; la proposition n'est pas prête." if internes else
+                                           "Le coordinateur n'a pas établi une proposition complète." if reprendre else sans_balises(payload["objective"])),
                               "suite": ("À vous : confirmez, ou répondez. Aucune décision supplémentaire." if not a_voir else
                                         f"À vous : lisez {plural(a_voir, 'point')} que vous seul pouvez vérifier, puis confirmez ou répondez.") if prete else
                               f"À vous : {'répondez à la question' if ouvertes == 1 else f'répondez aux {ouvertes} questions'} ci-dessous." if ouvertes else
-                              "À vous : complétez ce qui manque, ci-dessous." if manque else
+                              "Relancez l'analyse selon la politique IA choisie. Aucune mission ne peut partir sur cette proposition." if reprendre else
+                              "Vérifiez les sources indiquées ou précisez où les trouver." if externes else
+                              "Le coordinateur doit établir les critères de réussite avant confirmation." if manque else
                               "À vous : validez les fondations, ou répondez. Aucun fichier du projet ne sera modifié." if fondations else "Aucune modification n'est prévue."})
             column.addWidget(synthese)
         else:
@@ -633,9 +696,23 @@ class ScopingView(QWidget):
         orig_row = DisclosureRow("Demande d'origine", meta="cliquer pour relire", meta_color=PALETTE["text_muted"])
         orig_row.body_layout.addWidget(_text(cadrage["idea"]))
         column.addWidget(orig_row)
-        for problem, values in (("Informations indispensables manquantes", payload["missing_sources"]),
-                                ("Critères de réussite absents", [] if payload["acceptance"] else
-                                 ["Demandez-les dans votre réponse : sans eux, rien ne peut être confirmé."])):
+        if internes:
+            lots_manquants = {m.group(1) for value in internes if (m := re.search(r" : lot (\S+) non analysé", value))}
+            cadre_pb, dedans_pb = self._cadre("warning")
+            comparaisons = [v for v in internes if v.startswith("Comparaison C")]
+            references = len(internes) - len(comparaisons)
+            dedans_pb.addWidget(_text("Analyse insuffisante" if comparaisons else "Analyse locale insuffisante", role="sectionTitle"))
+            dedans_pb.addWidget(_text((f"{plural(len(lots_manquants), 'lot')} non analysé{'s' if len(lots_manquants) > 1 else ''}, " if lots_manquants else "") +
+                                      (f"{plural(references, 'référence')} concernée{'s' if references > 1 else ''}. " if references else "") +
+                                      (f"{plural(len(comparaisons), 'comparaison')} à revoir par le coordinateur. " if comparaisons else "") +
+                                      "Il ne s'agit pas de renseignements à inventer."))
+            details = DisclosureRow("Sources et motifs techniques", meta=str(len(internes)))
+            details.body_layout.addWidget(_text("\n".join(internes)))
+            dedans_pb.addWidget(details)
+            column.addWidget(cadre_pb)
+        for problem, values in (("Sources ou informations à vérifier", externes),
+                                ("Critères de réussite non établis", [] if payload["acceptance"] else
+                                 ["Le coordinateur doit les définir et vous les proposer. Rien ne peut être confirmé sans critères."])):
             if values:
                 cadre_pb, dedans_pb = self._cadre("warning")
                 dedans_pb.addWidget(_text(problem, role="sectionTitle", style=f"color: {PALETTE['status_wait']};"))
@@ -799,16 +876,19 @@ class ScopingView(QWidget):
         payload = cadrage["payload"]
         self._choix = service.choices(cadrage["id"]) if service else {}
         questions = payload["questions"]
-        if not questions:
+        visible = _user_questions(payload)
+        if not visible:
             return
-        column.addWidget(_text("Décision nécessaire" if len(questions) == 1 else "Décisions nécessaires",
+        column.addWidget(_text("Décision nécessaire" if len(visible) == 1 else "Décisions nécessaires",
                                role="sectionTitle"))
         page = column
         for n, entry in options(payload).items():
+            if n not in visible:
+                continue
             question = questions[n - 1]
             self._cadres[n], column = self._cadre("warning")
             page.addWidget(self._cadres[n])
-            column.addWidget(_text(sans_balises(f"{n}. {question}" if len(questions) > 1 else question), role="cardTitle"))
+            column.addWidget(_text(sans_balises(f"{visible.index(n) + 1}. {question}" if len(visible) > 1 else question), role="cardTitle"))
             advice = next((o for o in entry["options"] if o[0] == RECOMMEND), None)
             if advice:
                 column.addWidget(_text(sans_balises(f"Recommandation du coordinateur : {advice[1]}. {advice[2]}"), role="subtitle"))
@@ -845,9 +925,7 @@ class ScopingView(QWidget):
         """Retrouver immédiatement la première décision non prise, sans envoyer ni changer un choix."""
         if not self._cadres or not self._dernier:
             return
-        from decisions import state
-
-        waiting, _revise = state(self._dernier["payload"], self._choix)
+        waiting, _revise = _user_waiting(self._dernier["payload"], self._choix)
         cadre = self._cadres.get(next(iter(waiting), None)) or next(iter(self._cadres.values()))
         body = self.zone.widget()
         if body is not None:
@@ -881,21 +959,24 @@ class ScopingView(QWidget):
 
     def _etat(self) -> None:
         """Ce que les choix et le texte en cours permettent. Appelé à chaque frappe : aucune lecture du projet."""
-        from decisions import OTHER, options, state
+        from decisions import OTHER, options
 
         self._mesurer_texte()
         self._annoncer()
         if self._dernier is None or self._statut is None:
+            if not self._runner.busy():
+                self.envoyer_btn.setText("Envoyer")
+                self.envoyer_btn.setToolTip("")
             self.decision_btn.hide()
             self.question_courante.hide()
             self._poids(True)
             self._situer()
             return
         payload, decision = self._dernier["payload"], self._dernier["decision"]
-        waiting, revise = state(payload, self._choix)
+        waiting, revise = _user_waiting(payload, self._choix)
         writing = bool(self.idee_edit.toPlainText().strip())
         editable = decision in (None, "correction") and not self._runner.busy()
-        entries = options(payload)
+        entries = {n: entry for n, entry in options(payload).items() if n in _user_questions(payload)}
         question = payload["questions"][waiting[0] - 1] if waiting and editable else ""
         self.question_courante.setText(question)
         self.question_courante.setVisible(bool(question))
@@ -914,7 +995,12 @@ class ScopingView(QWidget):
                     if kind == OTHER and decision != "approved" else ""))
             self._notes[n].setVisible(bool(self._notes[n].text()))
             poser_etat(self._cadres[n], "warning" if kind is None and decision != "approved" else "success")
-        missing = bool(payload["missing_sources"] or not payload["acceptance"]
+        internes, externes, reprendre = cadrage_gaps(payload)
+        retry = bool(reprendre and decision is None and not waiting and not writing)
+        if not self._runner.busy():
+            self.envoyer_btn.setText("Relancer l'analyse" if retry else "Envoyer")
+            self.envoyer_btn.setToolTip("Relit les sources selon la politique IA choisie ; aucune mission lancée." if retry else "")
+        missing = bool(internes or payload["missing_sources"] or not payload["acceptance"]
                        or not (payload["lots"] or payload.get("method")))
         self._bloque = decision != "approved" and bool(waiting or revise or missing or writing)
         if decision == "approved":
@@ -923,7 +1009,8 @@ class ScopingView(QWidget):
             text, tone = ("Décision requise" if len(entries) == 1 else
                           f"{plural(len(waiting), 'décision')} sur {len(entries)} à prendre"), "status_wait"
         elif missing:
-            text, tone = "À compléter" if payload["lots"] or payload.get("method") else "Rien à lancer", "status_wait"
+            text, tone = ("Analyse incomplète" if reprendre else "Sources à vérifier" if externes else
+                          "À compléter" if payload["lots"] or payload.get("method") else "Rien à lancer"), "status_wait"
         elif revise or writing or decision == "correction":
             text, tone = "Réponse à envoyer", "status_wait"
         elif payload.get("method") and not payload["lots"]:
@@ -942,6 +1029,7 @@ class ScopingView(QWidget):
         self.confirmer_btn.setToolTip(
             "Prenez d'abord les décisions en attente." if waiting else
             "Envoyez d'abord votre réponse : la proposition doit en tenir compte." if revise or writing else
+            "Analyse incomplète : relancez-la avant confirmation." if reprendre else
             "La proposition est incomplète." if missing else
             "Enregistre le référentiel ; aucune mission, aucun fichier du projet modifié." if self._seul else
             "Crée une branche dédiée ; vos fichiers actuels ne changent pas.")
@@ -962,6 +1050,14 @@ class ScopingView(QWidget):
         contexte = (self._projet.project_id if self._projet else None,
                     self._dernier["id"] if self._reponse() else None)
         voeu = self.politique.lire(texte, self._gratuit_parent)
+        if not texte.strip() and self._reponse() and self._dernier["decision"] is None and cadrage_gaps(self._dernier["payload"])[2]:
+            waiting, _ = _user_waiting(self._dernier["payload"], self._choix)
+            if not waiting:
+                self._annonce_pour = None
+                dit = "La relance conserve le niveau requis par la demande précédente et la politique IA choisie."
+                self.annonce_label.setText(dit)
+                self.annonce_label.setVisible(True)
+                return
         cle = (voeu, niveau_voeu(voeu, texte), contexte)
         if cle == self._annonce_pour:
             return
@@ -1064,7 +1160,10 @@ class ScopingView(QWidget):
             "Valider les fondations" if self._seul
             else ("Confirmer et mettre en file" if has_active else "Confirmer et lancer")
         )
-        said = service.prevision(payload) if ready and payload is not None and not self.confirmation.isHidden() else ""
+        comparaison_incomplete = bool(open_draft and any(v.startswith("Comparaison C") for v in cadrage_gaps(payload)[0]))
+        # Do not advertise estimated mission consumption for a proposal the
+        # coordinator still has to repair; preserve space for its real cause.
+        said = service.prevision(payload) if ready and payload is not None and not self.confirmation.isHidden() and not comparaison_incomplete else ""
         self.prevision.setText(said)
         self.prevision.setVisible(bool(said))
         self._tests_dits = bool(said)
@@ -1100,9 +1199,11 @@ class ScopingView(QWidget):
         self.nouvelle_btn.setVisible(self._dernier is not None and not busy)
         self.idee_edit.setEnabled(ready and not busy)
         self.saisie.setVisible(not busy)
-        self.saisie_titre.setText("Votre réponse" if self._reponse() else "Votre demande")
+        reprendre = bool(open_draft and not _user_questions(payload) and cadrage_gaps(payload)[2])
+        self.saisie_titre.setText("Précision facultative" if reprendre else "Votre réponse" if self._reponse() else "Votre demande")
         self.idee_edit.setAccessibleName(self.saisie_titre.text())
         self.idee_edit.setPlaceholderText(
+            "Vous pouvez relancer l'analyse sans écrire, ou apporter une précision." if reprendre else
             "Répondez librement, apportez une précision ou une alternative…" if open_draft else
             "Que voulez-vous faire ?")
         self._etat()
@@ -1275,10 +1376,13 @@ class ScopingView(QWidget):
             self._signaler(activite="Annulation…")
             return
         text = self.idee_edit.toPlainText().strip()
+        if not text and self._reponse() and self._dernier["decision"] is None and cadrage_gaps(self._dernier["payload"])[2]:
+            waiting, _ = _user_waiting(self._dernier["payload"], self._choix)
+            if not waiting:
+                self._envoyer(self._avec_choix(RETRY_FRAMING))
+                return
         if not text and self._choix and self._reponse():
-            from decisions import state
-
-            waiting, revise = state(self._dernier["payload"], self._choix)
+            waiting, revise = _user_waiting(self._dernier["payload"], self._choix)
             if self._dernier["decision"] is None and not revise:  # rien à recalculer : une analyse serait inutile
                 self._signaler(activite="Il reste une décision à prendre." if waiting else
                                "Vos choix suivent la recommandation : vous pouvez confirmer sans nouvelle analyse.")

@@ -1029,9 +1029,10 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
 
 
     def lancer_action_directe(self, project_id: str, root: str, action_id: str, idea: str = "",
-                              choix_gratuit: str | None = None, *, analyse=False, cancel=None) -> tuple[str, dict]:
+                              choix_gratuit: str | None = None, *, analyse=False, cancel=None,
+                              operation=False) -> tuple[str, dict]:
         """Un outil opérationnel livre ses propres résultats, jamais un cadrage ou une mission implicite."""
-        from workspace import ACTIONS, facts, request
+        from workspace import ACTIONS
 
         action = next((a for a in ACTIONS if a.id == action_id), None)
         if action is None:
@@ -1065,14 +1066,28 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
             "documentation": ("documentation", "contract", "implementation"),
             "optimiser": ("implementation", "test", "evidence", "documentation"),
         }
-        local = facts(request(action), root, technologies=self.technologies(root),
-                      measure=self.last_measure(project_id, root))
-        result = {"outil": action_id, "status": "constats locaux", "faits": local,
-                  "limite": "Inventaire et éléments locaux seulement : aucune conclusion d'IA ni modification."}
+        from audit_plan import local_inspection
+        # Do not inventory a parent repository or suggest code test commands
+        # for an unversioned folder. The first read only checks Git's scope;
+        # PC measurements and local cleanup have their own consent flow.
+        try:
+            stable_scope = self.versioned(root)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            stable_scope = False
+        local = local_inspection(root, action_id,
+                                 technologies=self.technologies(root) if stable_scope else (),
+                                 measure=self.last_measure(project_id, root) if stable_scope else None,
+                                 cancel=cancel, operation=operation)
+        result = {"outil": action_id, "status": "constats locaux", "faits": local["details"],
+                  "lecture_locale": local, "limite": local["limite"]}
         if action_id == "depot":
-            result["limite"] = "État relevé en lecture seule ; aucune branche déplacée ni intégrée."
             return "outil", result
         if not analyse:
+            return "outil", result
+        # A previous read-only finding without stable revision never grants
+        # access to the optional IA. Do not construct a scope from the parent
+        # repository of a selected subfolder or from an unversioned operation.
+        if not local["revision"]:
             return "outil", result
         if not self.versioned(root):
             result["limite"] = "Analyse des sources non lancée : aucune révision stable disponible. L'inventaire local reste utilisable ; aucun historique n'a été créé."
@@ -2159,7 +2174,8 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
                     "state": DOC_STATE, "tone": "none", "runs": [], "children": documents["route"],
                     "lines": [("Sources", "Les documents du projet restent consultables ; ces repères ne constituent pas une validation des chantiers.")]})
         tree["document_tree"] = bool(documents) and tree["empty"] and not tree["waiting"]
-        tree["roadmap_preview"] = preview if not (tree.get("avancement") or {}).get("total") else []
+        # A partial approved reference must not hide the current priorities written in its source documents.
+        tree["roadmap_preview"] = preview
         tree["lecons"] = self.lecons(project_id, runs) if project_id else None
         if known is None:
             base = self._foundations(project_id, root, found, tools, tree)

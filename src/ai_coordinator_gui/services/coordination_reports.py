@@ -41,6 +41,7 @@ class CoordinationReportsMixin:
 
 
         vu, attente, etat = self.controle(run), self._a_recontroler(run), run["state"]
+        reserve_controlee = self._reserve_controlee(run, steps)
 
         (bloque, acceptes), corriges = self.blocages(run), self._corriges(run, steps)
 
@@ -90,7 +91,9 @@ class CoordinationReportsMixin:
 
             ("À vérifier", verifier, "status_wait", "Ni confirmé ni démenti par les tests : à voir à l'usage. Ce ne sont pas des défauts constatés."),
 
-            ("Remarques", remarques, "text_secondary", "Rien ici n'empêche d'utiliser le résultat."),
+            ("Remarques", remarques, "text_secondary",
+             "Points classés comme remarques ; la réserve de cette mission reste à traiter avant intégration." if reserve_controlee else
+             "Rien ici n'empêche d'utiliser le résultat."),
 
             ("Corrigé, à confirmer par le prochain contrôle" if attente else "Corrigé pendant la mission", corriges, "text_secondary" if attente else "status_ok",
 
@@ -112,7 +115,9 @@ class CoordinationReportsMixin:
 
             phrase += " " + ", ".join(comptes) + "."
 
-        if etat in ("attention", "suspended"):
+        if reserve_controlee:
+            action = "Contrôle acquis, mais la réserve n'est pas levée : une correction est à préparer."
+        elif etat in ("attention", "suspended"):
 
             action = "Votre décision est attendue, en haut de l'écran." if etat == "attention" else "La mission est en pause : la suite est expliquée en haut de l'écran."
 
@@ -484,7 +489,8 @@ class CoordinationReportsMixin:
 
         elif len(message) > 220:
 
-            dit = "Un obstacle a arrêté la mission."
+            from method import short
+            dit = short(message, 160)
 
         else:
 
@@ -509,6 +515,16 @@ class CoordinationReportsMixin:
     QUIET_S = 180.0  # au-delà, l'absence de signe est dite au lieu d'une activité supposée
 
 
+
+    @staticmethod
+    def _reserve_controlee(run: dict, steps: list[dict]) -> bool:
+        """A paused result explicitly kept for correction after an exact advanced review."""
+        from orchestrator import advanced_review_for
+        message = run.get("message", "")
+        return bool(run["state"] == "suspended" and not run.get("waiting") and not run.get("resume_at")
+                    and not message.startswith("À votre demande") and "réserve" in message.casefold()
+                    and "correction à autoriser" in message.casefold() and (run.get("review") or {}).get("issues")
+                    and advanced_review_for(run, steps))
 
     def _situation(self, run: dict, steps: list[dict], executing: bool) -> dict:
 
@@ -636,6 +652,17 @@ class CoordinationReportsMixin:
                         "action": "Aucune", "lines": [dit, "La mission repartira seule dès qu'une IA autorisée le permettra."]}
 
             asked = message.startswith("À votre demande")
+            review = run.get("review") or {}
+            if self._reserve_controlee(run, steps):
+                vu = self.controle(run)
+                criteria = len(vu["remplis"]) + len(vu["ouverts"])
+                proof = f"Contrôle de {vu['agent']} : {len(vu['remplis'])}/{criteria} critères atteints." if criteria else f"Contrôle de {vu['agent']} obtenu."
+                if vu["tests"]:
+                    proof += f" {vu['tests']} tests réussis."
+                issues = [self._dit(i) for i in review["issues"][:2]]
+                return {"kind": "suspension", "title": "Contrôle approfondi obtenu · réserve à traiter", "live": False,
+                        "action": "Préparer une correction", "entier": message,
+                        "lines": [proof, *issues, "Résultat conservé, non intégré. Demandez une correction de ce point dans Projet avant intégration ; Reprendre ne garantit pas de traiter cette remarque."]}
 
             if message.startswith("Avant toute modification, les tests échouent déjà"):   # mission d'une version antérieure
 

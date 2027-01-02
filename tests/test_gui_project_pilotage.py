@@ -128,3 +128,32 @@ def test_small_screen_shortcuts_and_tools_reachable_by_keyboard(projet):
 def test_project_quality_label_distinguishes_direct_checks_from_missions(projet):
     situation(projet,delivery=False,live=False)
     assert 'directes du projet' in projet.quality_summary.text().lower()
+
+
+def test_same_priority_uses_one_warning_and_one_decision_action(projet):
+    situation(projet, decision=True, proposal=True)
+    assert projet.next_label.text() == "Votre décision est attendue."
+    assert "Mission à arbitrer" in projet.mission_box.detail.text()
+    assert "décision est attendue" not in projet.mission_box.detail.text().casefold()
+    assert projet.mission_box.open_btn.isHidden() and projet.next_btn.isVisible()
+    # A different delivery must remain separately accessible from the ongoing mission.
+    situation(projet, decision=False)
+    assert not projet.mission_box.open_btn.isHidden() and projet._run_id == "r"
+
+
+def test_operation_prefers_diagnostic_and_tri_without_documentation_warning(projet, tmp_path):
+    home = _dashboard_home("operation", tmp_path)
+    home.snapshot.project.kind = "operation"
+    projet.update_home(home)
+    data = _workspace_data()
+    data['pc_diagnostic'] = {'available': False, 'text': 'Aucune mesure connue.'}
+    projet.update_workspace(data)
+    assert projet._order.index('health_box') < projet._order.index('pilotage_box')
+    assert projet.health_title.text() == 'Diagnostic et tri'
+    assert projet.pc_summary_link.isVisible() and projet.health_grid.isHidden()
+    assert projet.actions_grid.first_card is projet.action_buttons['nettoyage']
+    assert 'lecture seule' in projet.next_label.text()
+    opened = []
+    projet.pc_diagnostic_requested.connect(lambda: opened.append(True))
+    projet.pc_summary_link.click()
+    assert opened == [True]

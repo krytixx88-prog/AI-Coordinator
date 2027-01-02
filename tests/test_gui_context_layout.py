@@ -145,15 +145,17 @@ def test_local_roadmap_preview_is_visible_provisional_and_project_scoped(gui):
     v=gui.win.structure_view; v.update_structure(project,tree)
     gui.win.navigate_to('structure');settle(gui,960,640)
     v.update_structure(project,tree);gui.app.processEvents()
-    assert v.figure.text()=='À structurer' and not v.bar.isVisible()
-    assert 'Aucune étape confirmée' in v.compact_work.text()
+    assert v.figure.text()=='Feuille de route retrouvée' and not v.bar.isVisible()
+    assert 'aucune étape confirmée' in v.compact_work.text().casefold()
     assert repere_texte(preview[0]) in v.roadmap_preview_text.text()
     assert v.roadmap_preview.isVisible() and 'Rejouer les tests' in v.roadmap_preview_text.text()
     assert v.notice_btn.text() == 'Approfondir avec une IA' and v.notice_btn.isVisible()
     route = next(n for n in tree['nodes'] if n['id'] == 'route')
     from core.workspace import DOC_STATE
-    assert [n['label'] for n in route['children']] == ['Corriger le tri des factures', 'Rejouer les tests']
-    step = route['children'][0]
+    group, = route['children']
+    assert group.get('document_group') and group['label']=='Prochaines étapes'
+    assert [n['label'] for n in group['children']] == ['Corriger le tri des factures', 'Rejouer les tests']
+    step = group['children'][0]
     assert step['state'] == DOC_STATE and step['tone'] == 'none' and not step['runs']
     assert dict(step['lines'])['Sources'].startswith('TASKS.md:')
     v._show(next(i for i in v._items() if v._node(i)['id']==step['id']));gui.app.processEvents()
@@ -166,14 +168,14 @@ def test_local_roadmap_preview_is_visible_provisional_and_project_scoped(gui):
     capture(gui,'reperes-structure-960x640')
     gui.win.navigate_to('dashboard');d=gui.win.dashboard_view
     d.update_workspace(data,service.titre,service.overview,service.synthese);gui.app.processEvents()
-    assert d.progress_box.value.text()=='À structurer'
+    assert d.progress_box.value.text()=='Retrouvée'
     assert service.runs.runs()==[] and gui.prompts==[]
     capture(gui,'reperes-projet-960x640')
-    # A validated route suppresses the preview even if an old cached list exists.
+    # A partial approved reference must not hide a documentary priority of the same project.
     approved={**tree,'avancement':{**tree['avancement'],'total':1,
         'presentation':{**tree['avancement']['presentation'],'total':1}}}
     v.update_structure(project,approved)
-    assert v.roadmap_preview.isHidden() and not v.roadmap_preview_text.text()
+    assert not v.roadmap_preview.isHidden() and repere_texte(preview[0]) in v.roadmap_preview_text.text()
     # No previously imported roadmap may survive project switch/no data.
     other=gui.tmp/'autre_projet';other.mkdir();(other/'README.md').write_text('# Autre projet',encoding='utf8')
     p2=gui.vm.add_project(name='Autre projet',root_path=str(other))

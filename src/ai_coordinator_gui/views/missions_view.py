@@ -766,17 +766,27 @@ class MissionsView(QWidget):
         if conclusion:
             pastille(self.state, TEINTES[conclusion["ton"]][1])
         waiting = trust.get("attente", "") if delivered and not self._deep_runner.busy() else ""
+        from orchestrator import advanced_review_for
         auto_state = service.auto_control_state(run)
         auto_waiting = auto_state in ("pending", "planned")
-        if auto_waiting and not waiting and not self._deep_runner.busy():
+        proved = advanced_review_for(run, steps)
+        if proved:
+            # The stored grant can remain pending while a paused mission is not yet delivered.
+            # Do not change consent or pretend a second control is still needed for this revision.
+            waiting = ("Contrôle obtenu sur cette version. L'accord reste valable pour une éventuelle nouvelle révision ou suite autorisée."
+                       if auto_waiting else "")
+        elif auto_waiting and not waiting and not self._deep_runner.busy():
             waiting = "Contrôle approfondi automatique autorisé, en attente."
         self.wait_text.setText(waiting)
         self.wait_text.setVisible(bool(waiting))
-        self.wait_off.setText("Retirer l'accord de contrôle" if auto_waiting else "Annuler ce contrôle programmé")
+        self.wait_off.setText("Retirer l'accord restant" if proved and auto_waiting else
+                              "Retirer l'accord de contrôle" if auto_waiting else "Annuler ce contrôle programmé")
         scheduled = bool(service.planned_control(run["id"])) if waiting or auto_state == "planned" else False
         withdraw = auto_waiting or bool(waiting and scheduled)
         self.wait_off.setVisible(withdraw)
-        short = ("Contrôle approfondi automatique : accord actif" if auto_waiting and self._deep_runner.busy() else
+        short = ("Contrôle approfondi : obtenu sur cette version · accord retiré" if proved and auto_state == "revoked" else
+                 "Contrôle approfondi : obtenu sur cette version" if proved and (auto_waiting or state == "suspended") else
+                 "Contrôle approfondi automatique : accord actif" if auto_waiting and self._deep_runner.busy() else
                  "Contrôle approfondi automatique : programmé" if auto_state == "planned" and scheduled else
                  "Contrôle approfondi automatique : en attente" if auto_waiting else
                  "Contrôle approfondi programmé" if withdraw else
@@ -1090,7 +1100,13 @@ class MissionsView(QWidget):
         context = self._selection_scope(revision=True)
         if not context:
             return
-        if service.runs.run(run_id)["state"] == "attention" and not self._demander(
+        run = service.runs.run(run_id)
+        if service._reserve_controlee(run, service.runs.steps(run_id)):
+            if not self._demander("Reprendre avec une réserve non levée",
+                    "Reprendre ne garantit pas de corriger cette remarque ; le résultat pourrait être livré avec la réserve. "
+                    "Pour la traiter, préparez une correction ciblée dans Projet avant intégration. Reprendre malgré la réserve ?"):
+                return
+        if run["state"] == "attention" and not self._demander(
                 "Reprendre la mission", service.cout_reprise(run_id) + " La mission s'arrêtera ensuite d'elle-même, réussie ou non. Continuer ?"):
             return
         if self._still_current(context, notify=True):

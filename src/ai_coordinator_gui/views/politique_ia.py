@@ -6,9 +6,9 @@ from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLabel, QVBoxLayout, QWidg
 
 # (voeu enregistré, libellé, conséquence affichée)
 POLITIQUES = (
-    ("", "Automatique", "L'IA compétente la plus économique ; vos abonnements peuvent servir, sans frais supplémentaires."),
+    ("", "Automatique", "L'IA compétente la plus économique ; vos abonnements peuvent servir. Un supplément n’est pas présumé nul."),
     ("preference", "Privilégier les IA gratuites",
-     "Une IA gratuite d'abord ; si aucune ne convient, un abonnement peut servir, et c'est dit."),
+     "Une IA gratuite d'abord ; si aucune ne convient, un abonnement peut servir, et c'est dit. Un supplément n’est pas présumé nul."),
     ("exigence", "IA gratuites exclusivement",
      "Aucune IA payante ni d'abonnement, à aucun moment. Sans IA gratuite capable, la mission attend."),
 )

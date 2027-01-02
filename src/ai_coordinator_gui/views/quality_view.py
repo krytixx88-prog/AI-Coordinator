@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 from typing import Any
 
@@ -45,6 +46,84 @@ def _historical(status: str) -> str:
 def _historical_label(status: str) -> str:
     from ..theme import resolve_status_style
     return resolve_status_style(status)[0]
+
+
+def _test_runner(argv) -> str:
+    """Recognise the actual executable/module, never an arbitrary argument."""
+    if not isinstance(argv, list) or not argv or not all(isinstance(a, str) for a in argv):
+        return ""
+    executable = argv[0].replace("\\", "/").rsplit("/", 1)[-1].lower()
+    if executable in ("pytest", "pytest.exe", "py.test", "py.test.exe"):
+        return "pytest"
+    if not re.fullmatch(r"(?:python(?:\d+(?:\.\d+)?)?|py)(?:\.exe)?", executable):
+        return ""
+    index = 1
+    while index < len(argv):
+        flag = argv[index]
+        if flag == "-m":
+            module = argv[index + 1] if index + 1 < len(argv) else ""
+            return module if module in ("pytest", "unittest") else ""
+        if flag in ("-B", "-I", "-E", "-S", "-s", "-u", "-O", "-OO", "-q", "-v") or (
+                executable in ("py", "py.exe") and re.fullmatch(r"-3(?:\.\d+)?", flag)):
+            index += 1
+        elif flag in ("-X", "-W"):
+            index += 2
+        elif flag.startswith(("-X", "-W")):
+            index += 1
+        else:
+            return ""     # script, -c, stdin, or unknown interpreter option
+    return ""
+
+
+def _test_summary(result: dict) -> tuple[str, bool]:
+    """(Measured count, contradiction). No inference from command names or stray log text."""
+    from orchestrator import TOTAL, tally, verification_finished
+
+    if result.get("tool") or not verification_finished(result) or type(result.get("code")) is not int:
+        return "", False
+    runner = _test_runner(result.get("argv"))
+    output = str(result.get("output") or "")
+    passed = result["status"] == "passed"
+    if runner == "pytest":
+        totals = TOTAL.findall(output)
+        if not totals:
+            return "", False
+        amounts = re.findall(r"(\d+) (\w+)", totals[-1])
+        failed = any(int(n) for n, word in amounts if word in ("failed", "error", "errors"))
+        if failed == passed or (passed and result.get("failed")):
+            return "", True
+        said, _, _ = tally(result)
+        return (f"Tests : {said}" if said else ""), False
+    if runner != "unittest":
+        return "", False
+    summary = re.search(r"(?m)^Ran (\d+) tests? in [0-9.]+s\r?\n\s*(OK|FAILED)(?: \(([^)\r\n]+)\))?\s*\Z", output)
+    if not summary:
+        return "", False
+    counts = re.findall(r"([^,=]+)=(\d+)", summary[3] or "")
+    failed = any(int(n) for key, n in counts if key.strip() in ("failures", "errors", "unexpected successes"))
+    if (summary[2] == "OK") != passed or (failed and passed) or (passed and result.get("failed")):
+        return "", True
+    count, details = int(summary[1]), summary[3]
+    if not count:
+        return "", False
+    plural = "s" if count != 1 else ""
+    if summary[2] == "OK" and not details:
+        return f"{count} test{plural} réussi{plural}", False
+    words = {"failures": "en échec", "errors": "en erreur", "skipped": "ignorés", "expected failures": "échecs attendus",
+             "unexpected successes": "réussites inattendues"}
+    facts = [f"{n} {words[key.strip()]}" for key, n in counts if key.strip() in words]
+    return f"{count} test{plural} recensé{plural}" + (" · " + ", ".join(facts) if facts else ""), False
+
+
+def _measurement_summary(measure: dict | None) -> tuple[str, bool]:
+    # Multiple commands may cover the same tests. Never add their counts, but
+    # any contradictory result prevents a confident summary on this screen.
+    from health import measurement_scope_complete
+
+    if not measurement_scope_complete(measure):
+        return "", False
+    facts = [_test_summary(r) for r in measure["results"]]
+    return (facts[0][0] if len(facts) == 1 else ""), any(conflict for _, conflict in facts)
 
 
 class QualityView(QWidget):
@@ -92,7 +171,8 @@ class QualityView(QWidget):
         self.contexte_etape.hide()
         layout.addWidget(self.contexte_etape)
         layout.addWidget(aide_pedagogique("Comprendre les vérifications",
-                                        "Un test réussi prouve ce qu’il a contrôlé sur la version testée. Une vérification non exécutée ou une version ancienne ne démontre pas la conformité actuelle.",
+                                        "Un test réussi prouve ce qu’il a contrôlé sur la version testée. Une vérification non exécutée ou une version ancienne ne démontre pas la conformité actuelle. "
+                                        "Les suites externes non enregistrées ici ne sont pas comptées dans ce résultat.",
                                         ouverte=False))
 
         # Bandeau de suspension (visible uniquement sur pause réelle)
@@ -124,7 +204,7 @@ class QualityView(QWidget):
         self.tests_edit.setAccessibleName("Commandes de tests")
         self.tests_result = QLabel("")
         self.tests_result.setWordWrap(True)
-        self.tests_result.setProperty("role", "muted")
+        self.tests_result.setProperty("role", "subtitle")
         # Ce qui s'exécute maintenant, toujours séparé du dernier résultat connu
         self.tests_live = QLabel("")
         self.tests_live.setWordWrap(True)
@@ -472,17 +552,25 @@ class QualityView(QWidget):
             "Aucun test reconnu. Une mission lancera ceux qu'elle aura créés.")
         measure = checks["measure"]
         finding = check_finding(checks)
-        running_here = self._test_owner == self._test_scope() and self._test_owner is not None
+        running_here = self._tests.busy() and self._test_owner == self._test_scope() and self._test_owner is not None
         if finding["etat"] == UNKNOWN:
             text = "Aucun résultat mesuré ici."
         else:
             if finding["etat"] in (FINE, CRITICAL):
                 status = "réussi" if finding["etat"] == FINE else "échec constaté"
                 prefix = "Résultat précédent" if running_here else "Résultat actuel"
-                text = f"{prefix} : {status} — {finding['texte']}."
+                summary, conflict = _measurement_summary(measure)
+                if conflict:
+                    old = " (mesure précédente)" if running_here else ""
+                    text = f"Résultat non établi{old} : statut et résumé des tests contradictoires."
+                    text += f" Révision : {measure['commit'][:12]}."
+                else:
+                    text = f"{prefix} : {status} — " + (f"{summary} · " if summary else "") + f"{finding['texte']}."
             else:
                 reason = str(finding["texte"]).split(" · ")[0]
-                if reason.startswith("Dernière mesure avec un autre jeu"):
+                if reason.startswith("Dernière mesure sur un autre dossier"):
+                    reason = "le dossier testé n’est pas celui du projet actif"
+                elif reason.startswith("Dernière mesure avec un autre jeu"):
                     reason = "les commandes ont changé depuis la dernière mesure"
                 elif reason.startswith("Dernière mesure sur"):
                     reason = "la dernière mesure ne correspond pas à l'état actuel"
@@ -497,6 +585,8 @@ class QualityView(QWidget):
                     pass
             if checks.get("current"):
                 text += " Sur la révision enregistrée, hors modifications locales non enregistrées."
+            elif isinstance(measure, dict) and isinstance(measure.get("commit"), str) and measure["commit"]:
+                text += f" Révision mesurée : {measure['commit'][:12]}."
             if running_here:
                 text += " La vérification en cours est distincte."
         self.tests_result.setText(text)
@@ -529,8 +619,11 @@ class QualityView(QWidget):
             if not scope_complete:
                 self.tests_details.body_layout.addWidget(constat("Résultats des commandes demandées incomplets ou non concordants", "status_wait"))
             for result in rows:
-                said, left_out, why = tally(result)
-                if scope_complete and verification_finished(result):
+                _, left_out, why = tally(result)
+                said, conflict = _test_summary(result)
+                if conflict:
+                    state, tone = "Vérification non établie : statut et résumé contradictoires", "status_wait"
+                elif scope_complete and verification_finished(result):
                     old = source is measure and not applies
                     state, tone = (("Réussi", "status_ok") if result["status"] == "passed" else ("Échec", "status_alert")) if not old else (
                         ("Réussi" if result["status"] == "passed" else "Échec") + " (ancienne mesure)", "text_secondary")
@@ -593,12 +686,18 @@ class QualityView(QWidget):
         def done(error: str = "") -> None:
             spent = time.monotonic() - self._since.pop("tests", time.monotonic())
             self._test_owner, self._test_requested = None, None
-            self._test_feedback = (owner, f"Tests non mesurés : {error}" if error else f"Vérification terminée en {live_text(spent)}.")
+            elapsed = live_text(spent) if spent >= 1 else "moins d’une seconde"
+            self._test_feedback = (owner, f"Tests non mesurés : {error}" if error else f"Vérification terminée en {elapsed}.")
             if not error:
                 self._test_drafts.pop(owner, None)
                 if self._test_editor_scope == owner and self.tests_edit.toPlainText().strip() == text:
                     self._test_editor_source = self.tests_edit.toPlainText()
-            self._refresh_test_controls()
+            # The worker just persisted the measure. Read its current revision
+            # and scope immediately, even when the parent view refresh is a no-op.
+            if self._test_scope() == owner:
+                self._show_tests()
+            else:
+                self._refresh_test_controls()
             self.refresh_requested.emit()
             self._tick()
 

@@ -286,7 +286,8 @@ def test_sante_sans_controle_reste_grise_et_s_adapte_au_type_de_projet(dashboard
     home.snapshot.project = SimpleNamespace(**vars(home.snapshot.project) | {'kind': 'operation', 'project_id': 'b'})
     dashboard.update_home(home)
     dashboard.update_workspace(_workspace_data())
-    assert [key for key, tile in dashboard.health_tiles.items() if not tile.isHidden()] == ['documentation']
+    assert [key for key, tile in dashboard.health_tiles.items() if not tile.isHidden()] == []
+    assert dashboard.health_title.text() == 'Diagnostic et tri' and not dashboard.pc_summary_row.isHidden()
     assert not dashboard.software_row.isHidden() and not dashboard.software_row.is_expanded()
     assert dashboard.software_row.isAncestorOf(dashboard.action_buttons['code'])
     assert not dashboard.software_row.isAncestorOf(dashboard.action_buttons['audit'])

@@ -239,16 +239,18 @@ class PCDiagnosticDialog(_TaskDialog):
 class InspectionDialog(_TaskDialog):
     """Résultat d'un outil en lecture seule. Pas de cadrage ni de mission.
     L'inventaire est local ; l'analyse bornée suivante réutilise le banc d'audit."""
-    def __init__(self, service, project_id, root, project_name, action_id, politique=None, parent=None, *, scope_valid=None):
+    def __init__(self, service, project_id, root, project_name, action_id, politique=None, parent=None, *,
+                 scope_valid=None, operation=False):
         super().__init__(parent, scope_valid=scope_valid)
         from workspace import ACTIONS
         from ..workers import StoppableTaskController
         action = next(a for a in ACTIONS if a.id == action_id)
         self._service, self._project, self._root = service, project_id, root
         self._action, self._politique = action_id, politique
+        self._operation = operation
         self._stop = StoppableTaskController()
         self.setWindowTitle(action.label)
-        self.resize(820, 650)
+        self.resize(820, 600)
         layout = QVBoxLayout(self)
         layout.addWidget(_label(action.label, "pageTitle"))
         layout.addWidget(_label(f"Projet · {project_name} · lecture seule", "subtitle"))
@@ -304,7 +306,8 @@ class InspectionDialog(_TaskDialog):
         self._run("Analyse des sources (lecture seule)…" if analyse else "Lecture locale des faits…",
                   lambda: self._service.lancer_action_directe(
                       self._project, self._root, self._action,
-                      choix_gratuit=self._politique, analyse=analyse, cancel=event),
+                      choix_gratuit=self._politique, analyse=analyse, cancel=event,
+                      **({"operation": True} if self._operation else {})),
                   self._montre)
 
     def _montre(self, outcome):
@@ -313,9 +316,45 @@ class InspectionDialog(_TaskDialog):
         from .scoping_view import sans_balises
         from ..widgets.facts import vider
         vider(self.result)
-        for key, value in data.get("faits", {}).items():
-            self.result.addWidget(_label(key.removeprefix("faits mesurés : ").capitalize(), "cardTitle"))
-            self.result.addWidget(_label(sans_balises(redact_secrets(str(value))), "subtitle"))
+        def readable(value):
+            return sans_balises(redact_secrets(str(value)))
+
+        local = data.get("lecture_locale")
+        if local:
+            # Exposing an optional analysis for a dossier without a stable
+            # revision would invite an action the service cannot execute.
+            self.analyser.setVisible(self._action != "depot" and bool(local["revision"]))
+            self.result.addWidget(_label("Constats en lecture seule", "sectionTitle"))
+            for finding in local["sections"]:
+                self.result.addWidget(_label(finding["titre"], "cardTitle"))
+                self.result.addWidget(_label(readable(finding["texte"]), "subtitle"))
+            self.result.addWidget(_label("Limites de la lecture", "cardTitle"))
+            self.result.addWidget(_label(readable(local["limite"])))
+            self.result.addWidget(_label("Prochaine action", "cardTitle"))
+            self.result.addWidget(_label(readable(local["prochaine_action"]), "subtitle"))
+            technical = {"Révision Git": local["revision"] or "non établie",
+                         "Technologies détectées": local["technologies"] or ("non reconnues" if local["revision"] else "non lues"),
+                         **data.get("faits", {})}
+            toggle = QPushButton("Afficher les références et détails")
+            detail_box = QWidget()
+            detail_layout = QVBoxLayout(detail_box)
+            detail_layout.setContentsMargins(0, 0, 0, 0)
+            for key, value in technical.items():
+                detail_layout.addWidget(_label(key, "cardTitle"))
+                detail_layout.addWidget(_label(readable(value) or "Aucun élément relevé.", "subtitle"))
+            detail_box.hide()
+
+            def expand():
+                detail_box.setVisible(detail_box.isHidden())
+                toggle.setText("Afficher les références et détails" if detail_box.isHidden()
+                               else "Masquer les références et détails")
+            toggle.clicked.connect(expand)
+            self.result.addWidget(toggle, 0, Qt.AlignmentFlag.AlignLeft)
+            self.result.addWidget(detail_box)
+        else:
+            for key, value in data.get("faits", {}).items():
+                self.result.addWidget(_label(key.removeprefix("faits mesurés : ").capitalize(), "cardTitle"))
+                self.result.addWidget(_label(readable(value), "subtitle"))
         if detail := data.get("analyse"):
             self.result.addWidget(_label("Analyse des sources", "sectionTitle"))
             self.result.addWidget(_label(f"{detail['completed']} lots lus sur {detail['total']} · "
@@ -334,7 +373,8 @@ class InspectionDialog(_TaskDialog):
             self.analyser.setText("Continuer l'analyse (IA si nécessaire)" if detail["status"] != "complete"
                                   else "Actualiser l'analyse (IA si nécessaire)")
         self.result.addStretch()
-        self.status.setText(data.get("limite", "Résultat disponible."))
+        self.status.setText("Résultat de lecture disponible." if local and data.get("limite") == local["limite"]
+                            else data.get("limite", "Résultat disponible."))
 
 
 class CleanupDialog(_TaskDialog):

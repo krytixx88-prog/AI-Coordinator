@@ -303,7 +303,8 @@ class MainWindow(QMainWindow):
             cid = self._vm.coordination_project_id(project.project_id)
             root = str(project.root_path or project.location or "")
             InspectionDialog(service, cid, root, project.name, action_id, choix, self,
-                             scope_valid=self._quick_scope(project)).exec()
+                             scope_valid=self._quick_scope(project),
+                             **({"operation": True} if getattr(project, "kind", "unspecified") == "operation" else {})).exec()
 
     def _preparer_resultat_analyse(self, run_id: str) -> None:
         service, project = self._vm.coordination, self._vm.get_active_project()

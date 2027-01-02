@@ -49,7 +49,7 @@ def desk():
     (measure([RESULT | {"argv": ["pytest", "--collect-only"], "command": "pytest --collect-only"}]), PARTIAL, "à vérifier"),
     (measure([RESULT | {"code": 1}]), PARTIAL, "à vérifier"),
     (measure([RESULT | {"status": "timeout"}]), PARTIAL, "à vérifier"),
-    (measure([RESULT | {"status": "failed", "code": 1}]), CRITICAL, "échec constaté"),
+    (measure([RESULT | {"status": "failed", "code": 1, "output": "1 failed in 1.0s"}]), CRITICAL, "échec constaté"),
     (measure([RESULT]), FINE, "réussi"),
     (measure([RESULT], requested_commands=[ARGS, ["pytest", "test_b.py"]]), PARTIAL, "à vérifier"),
 ])
