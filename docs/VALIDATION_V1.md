@@ -1734,3 +1734,62 @@ Aucun de ces essais ne remplace la recette globale du produit.
 - Publications sur developpement vérifiées, main intacte, aucun
   secret détecté par Gitleaks ; la branche résultat de la mission
   reste locale et non intégrée.
+
+
+## Pilotage du cadrage, coûts cumulés et petite opération réelle fictive (02/01/2027 02 h 45)
+
+- `54ca846a1e7e97a918e53aad8d9587b2515513e8` : le cadrage conservera
+  le niveau réellement choisi et le nom du modèle effectivement
+  déclaré par chaque appel ; le modèle final accepté est distinct
+  des participants au relais. Table de métadonnées additive, ancien
+  INSERT positionnel conservé et invalidation des métadonnées
+  périmées, niveau historique inconnu non inventé, modèle unique
+  historique uniquement s'il est vérifiable. Rapport et vue Qt
+  présentent les participants et rejets ; cache ponctuel par cadrage.
+  89 tests voisins, 21 complémentaires et 10 dédiés réussis, avec
+  migration/ancienne écriture, alias modèle et relais simulé. Le
+  cadrage réel `15beb8ec` conserve son historique ; il n'est pas
+  réécrit pour lui attribuer rétroactivement un niveau.
+- `3191a15e7e4d5c6145b71e64ceb1a81d5d89f1d3` : trois
+  contre-exemples de coût non vérifiable reproduits (nouveau
+  contrôle, relance et enchaînement automatique). Le coût cumulé
+  mesuré et la part inconnue sont distingués ; arrêt d'un nouvel
+  engagement automatique, contrôle de l'accord de suite et reprise
+  explicitement en attente d'IA, sans effacer preuve qualité,
+  sans empêcher le checkpoint générique potentiellement local, ni
+  la publication Git explicitement autorisée après intégration.
+  15 tests dédiés et 49 voisins réussis. Une réouverture générique
+  qui finit ultérieurement par nécessiter un nouvel appel n'est
+  pas requalifiée par ce ciblage. Le ledger de cadrage reste
+  distinct ; un coût non mesuré n'est pas zéro.
+- Recette fictive d'une opération sur `ea2dede` : l'interface
+  distingue opération réelle et projet logiciel, diagnostic PC
+  visible, aucune mission ni appel IA. Sur dossier simple sans
+  Git, le nettoyage exigeait un dépôt et ne déplaçait rien. Sur
+  dossier avec dépôt local, diagnostic d'un cache de 19 octets,
+  Enter refusait le déplacement, Oui le plaçait réellement en
+  quarantaine, restauration de toutes les empreintes des quatre
+  fichiers (trois autres jamais modifiés). Preuves huit captures
+  et `.local/preuve-operation-ea2dede/resultat.json`,
+  SHA256 a925d4ebdfc8f8cbe0df3067f5f729b1a7f5f0e29abfe779e838febc8ea04226.
+- `a6f49f0edfb91ce8bd4323c7f652ce9ab8a76471` : capacité
+  non-Git **strictement limitée** au projet de type opération,
+  dossier local Windows fixe ciblé, anciens caches Python
+  authentifiés par source régulière existante et octets de
+  recompilation sans exécution. Aucun tri général, doublon,
+  fichier personnel, cache récent, format ambigu ou cache sans
+  source. Inventaire de 128 entrées directes de __pycache__,
+  maximum 2 Mo/cache, 256 ko/source et 16 Mo au total ; âge >30 j.
+  Refus racines protégées/partagées, profils cachés, liens,
+  jonctions, hardlinks, dépôts parents/vides/corrompus. Périmètre,
+  identité de registre, contenu et empreintes revérifiés avant
+  déplacement et restauration, changement détecté = refus ;
+  conservation de la preuve en cas de changement après déplacement.
+  Quarantaine sur même volume hors du dossier, restauration Windows
+  sans écrasement, suppression définitive interdite pour ces
+  records, même si Git est créé ensuite. Le chemin Git existant
+  reste distinct. 26/26 tests Win11 natifs, dont vrai parcours Qt
+  fictif Enter/confirmation, quarantaine, restauration, refus de
+  suppression et témoins de chemins/identité. Aucun fichier réel du
+  PC nettoyé, aucune libération d'espace revendiquée, aucune
+  immunité absolue aux modifications concurrentes revendiquée.

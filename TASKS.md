@@ -1,6 +1,6 @@
 # Suivi opérationnel
 
-**Dernière référence publiée vérifiée :** `256cf89` sur `developpement`, depuis la convergence `040b87c` (31 branches secondaires intégrées ou réconciliées puis retirées ; `main` inchangée). G1 : 70 tests techniques sur `71d5f09`, chaîne réelle encore à prouver. Suite lancée depuis la version d'essai `bfc5b0d` dans son enceinte : 1 984 réussites, 291 échecs, 613 erreurs, 13 exclusions, droits signalés ; diagnostic à établir, pas de qualification globale de la version actuelle. Les résultats anciens restent datés dans VALIDATION_V1.
+**Dernière référence publiée vérifiée :** `a6f49f0` sur `developpement`, depuis la convergence `040b87c` (31 branches secondaires intégrées ou réconciliées puis retirées ; `main` inchangée). G1 : 70 tests techniques sur `71d5f09`, chaîne réelle encore à prouver. Suite lancée depuis la version d'essai `bfc5b0d` dans son enceinte : 1 984 réussites, 291 échecs, 613 erreurs, 13 exclusions, droits signalés ; diagnostic à établir, pas de qualification globale de la version actuelle. Les résultats anciens restent datés dans VALIDATION_V1.
 
 **Dernière base complète qualifiée techniquement (historique) :** candidat commun `441fede3269cb3baea0f1148492600936d1bd1d6` (fusion `d4e7675`, référentiel `877768f`, réparation du banc). Suite Windows : 2 865 réussis, 3 exclusions liées aux liens symboliques, 9 sous-tests réussis, 2 868 identifiants distincts ; zéro échec. Les nouveaux ajustements UX ne sont pas encore qualifiés. RC10 reste installée séparément ; aucune publication ni installation nouvelle.
 
@@ -26,6 +26,9 @@
 - Maintenir une synthèse courte ici et rattacher chaque nouveau résultat à la révision, aux preuves et au lot. Ne pas recopier le cahier des charges, le plan ou le détail des preuves. La voix et le futur dialogue relèvent de J1, sans deuxième moteur.
 
 ## Derniers résultats acquis — pas le verdict de la fusion
+
+- `54ca846` modèle/niveau réel du cadrage et participants, historique non inventé (89+21+10 tests). `3191a15` coût cumulé inconnu bloque nouvel engagement automatique (64 tests). `a6f49f0` opération non-Git strictement limitée aux anciens caches Python authentifiés, quarantaine/restauration, aucune suppression définitive, 26 tests natifs et scénario Qt fictif. Voir VALIDATION_V1 ; aucune qualification opérationnelle globale ni optimisation réelle du PC déclarée.
+
 
 - `096fb8d` D66 relais (6 rouges puis 220+12 verts), `6b749c5` garde-fous contrôle automatique (86 passages), `256cf89` statut/retrait visible à 960×640 (15 tests). Mission réelle tableaux `b680805a` candidat `755257af` : cadrage Qwen→Sonnet réussi, 17/17 enceinte, rejeu exact par application 1 rouge +16 verts →17 verts, oracle 10/10 contre 3/10 avant. Aucun gain du balayage (quadratique) et contrôle avancé indisponible ; **suspendue, non intégrée**. Voir VALIDATION_V1.
 
