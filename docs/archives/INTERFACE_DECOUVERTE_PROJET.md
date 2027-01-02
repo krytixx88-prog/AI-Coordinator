@@ -1,5 +1,7 @@
 # Interface et découverte du projet
 
+> Archivé le 2 janvier 2027 : état et libellés du 23 décembre 2026, remplacés par [UX_UI_V1](../UX_UI_V1.md). Les règles de la section « Sécurité » restent valables et sont rappelées dans [ESPACE_PROJET](../ESPACE_PROJET.md).
+
 ## Direction validée
 Conserver la sobriété de la V0.3 : graphite texturé discret, hiérarchie claire,
 divulgation progressive, alignements et composants harmonisés. Prévoir une
@@ -35,7 +37,7 @@ les capacités non raccordées.
   étiquettes déduites des fichiers réellement présents (python, node, rust, go, dotnet, unreal, typescript,
   cmake, docker, tests, documentation, configuration, git), branche/commit/dépôt distant Git, configurations
   TOML présentes et nombre d'éléments inventoriés. Une information absente reste vide et est signalée.
-- Dossier sans Git : signalé, aucun dépôt n'y est créé. Un historique privé est proposé à la première demande : [METHODE.md](METHODE.md).
+- Dossier sans Git : signalé, aucun dépôt n'y est créé. Un historique privé est proposé à la première demande : [METHODE.md](../METHODE.md).
 - Le champ responsable et la saisie manuelle d'un TOML disparaissent de l'interface ; un TOML trouvé dans le
   dossier est seulement proposé. Les anciens enregistrements (TOML + responsable) restent lisibles et
   modifiables sans perdre ces valeurs.

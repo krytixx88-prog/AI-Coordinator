@@ -34,7 +34,7 @@ class CoordinationGuiTests(unittest.TestCase):
 
         self.AgentError = AgentError
         self.app = QApplication.instance() or QApplication([])
-        self.tmp = Path(tempfile.mkdtemp(prefix="aic_gui_"))
+        self.tmp = Path(tempfile.mkdtemp(prefix="aic_gui_")).resolve()  # TEMP peut être un nom court Windows
         self.addCleanup(remove_tree, self.tmp)      # Git protège ses fichiers : une suppression simple les laissait
         self.root = self.tmp / "projet"
         self.root.mkdir()
@@ -506,6 +506,9 @@ class CoordinationGuiTests(unittest.TestCase):
         historic = service.runs.run(run_id)
         self.assertFalse(service.advanced_review(run_id, run=historic))
         self.assertEqual(service.mise_en_garde(historic), "")  # le contrôle indépendant courant reste valable
+        # La minuterie de 60 s lancerait ce contrôle dès maintenant, puisqu'une IA est libre : sur un PC lent,
+        # elle passait pendant ce parcours. Le départ anticipé a ses propres tests (test_control_schedule.py).
+        self.win._resume_timer.stop()
         service.plan_control(run_id, planned_at, expected_head=historic["head_sha"])
         # Intégrée, elle se replie, garde son contrôle programmé et ne bloque aucune nouvelle demande.
         self.win.navigate_to("dashboard")

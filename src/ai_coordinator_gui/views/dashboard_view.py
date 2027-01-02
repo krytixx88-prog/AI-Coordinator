@@ -87,14 +87,6 @@ def manques_texte(tree: dict) -> str:
     return ""
 
 
-def comptes_texte(av: dict) -> str:
-    """Les trois comptes, jamais additionnés sous un libellé commun, même nuls."""
-    from method import plural
-
-    return (f"{plural(av['prouvees'], 'vérifiée')} par une mission, {plural(av['historiques'], 'réalisée')} selon vos documents, "
-            f"{plural(av.get('acceptees', 0), 'intégrée')} avec réserves acceptées")
-
-
 def repere_texte(row: dict) -> str:
     """Un extrait documentaire, jamais une mission ou un état validé."""
     return f"{row.get('text', '')} ({row.get('source', '')}:{row.get('line', '')})"

@@ -1,6 +1,6 @@
 # Connexions réelles aux agents
 
-Relevé du 23 décembre 2026 sur le poste de l'utilisateur. « Constaté » signifie qu'un appel réel
+Relevé historique du 23 décembre 2026 sur le poste de l'utilisateur ; l'état courant se lit dans la page Agents IA. « Constaté » signifie qu'un appel réel
 a été effectué ; le reste vient de la documentation officielle ou de l'aide des outils.
 
 | Agent | Accès | État constaté | Rôle dans AI Coordinator |
@@ -9,7 +9,7 @@ a été effectué ; le reste vient de la documentation officielle ou de l'aide d
 | Claude Code 2.1.353 | Abonnement Claude Pro | Connecté. Réflexion, plan, écriture, contrôle et correction constatés, sans facturation supplémentaire | Coordinateur, réalisation, contrôle |
 | SubQ Savant 1.4 | Modèle gratuit d'OpenCode 2.6 | Réponses, JSON structuré, lecture et modification de fichiers constatés, coût annoncé 0 | **Retiré par OpenCode, constaté le 24/12** : l'application l'affiche indisponible. Tout autre modèle gratuit demande votre accord |
 | Ollama 0.40 | Modèles locaux | Service et modèles détectés | Analyses simples, sans modification |
-| Antigravity (`agy` 1.1.7) | Compte Google | Installé, non connecté | Non raccordé |
+| Antigravity (`agy` 1.1.7) | Compte Google | Installé, non connecté le 23/12 | Adaptateur présent depuis dans le code, désactivé sans accord ; aucune réponse réelle obtenue |
 | Kilo Code 7.11 | Compte Kilo | Connecté, aucun modèle identifié comme gratuit | Exclu : dépense possible |
 | Application ChatGPT | Abonnement ChatGPT | Serveurs MCP locaux documentés par OpenAI, y compris avec Plus ; non raccordé, non essayé : [étude](ETUDE_CHATGPT.md) | Représenté par Codex, même abonnement |
 

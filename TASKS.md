@@ -4,7 +4,7 @@
 
 **Dernière base complète qualifiée techniquement (historique) :** candidat commun `441fede3269cb3baea0f1148492600936d1bd1d6` (fusion `d4e7675`, référentiel `877768f`, réparation du banc). Suite Windows : 2 865 réussis, 3 exclusions liées aux liens symboliques, 9 sous-tests réussis, 2 868 identifiants distincts ; zéro échec. Les ajustements UX ultérieurs ont passé la suite native actuelle ; les limites opérationnelles restent distinctes. RC10 reste installée séparément ; aucune nouvelle installation ni promotion de main ; publications developpement vérifiées.
 
-**Sources de vérité :** [ROADMAP](docs/ROADMAP.md) = cinq axes et priorités ; [PLAN_COORDINATION](docs/PLAN_COORDINATION.md) = lots ; [VALIDATION_V1](docs/VALIDATION_V1.md) = preuves et limites ; [UX_UI_V1](docs/UX_UI_V1.md) = rôles des pages. Aucun second référentiel.
+**Sources de vérité :** [ROADMAP](docs/ROADMAP.md) = cinq axes et priorités ; [PLAN_COORDINATION](docs/PLAN_COORDINATION.md) = détail historique des lots, pas l'état courant ; [VALIDATION_V1](docs/VALIDATION_V1.md) = preuves et limites ; [UX_UI_V1](docs/UX_UI_V1.md) = rôles des pages. Aucun second référentiel.
 
 ## Travaux à traiter dans l'ordre
 
@@ -26,6 +26,8 @@
 - Maintenir une synthèse courte ici et rattacher chaque nouveau résultat à la révision, aux preuves et au lot. Ne pas recopier le cahier des charges, le plan ou le détail des preuves. La voix et le futur dialogue relèvent de J1, sans deuxième moteur.
 
 ## Derniers résultats acquis — pas le verdict de la fusion
+
+- 2 janvier, consolidation : code sans usage retiré (`orchestrator_schemas.py`, `comptes_texte`, `_compacter_python_ast`), ROADMAP seule référence active. Tests ciblés Windows 11 : 273 réussites, 1 exclusion. Contrôles GitHub rouges sur 2 tests depuis la nuit : chemin temporaire en nom court corrigé dans la fixture ; rejeu avant/après sous Windows Server encore à expliquer, message de diagnostic ajouté. `test_parcours_complet` échouait sur un PC lent (minuterie de 60 s) : test rendu indépendant de la vitesse, produit inchangé.
 
 - Cadrages réels rapport `85035a3a`, `9fbdca8f`, `90243c44` : 14 appels, 11 rejetés, 206,37 s, 0 € rapporté, aucun lot ni lancement. Relais 7B→9B et consigne par lot corrigée effectivement appliqués ; les notes métier restent insuffisantes. Aucun nouvel essai identique ; ressource de niveau 2 plus compétente à coût actuel vérifié, et correction bornée du candidat tableaux avant recontrôle indépendant.
 

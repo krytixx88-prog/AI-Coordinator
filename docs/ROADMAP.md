@@ -71,7 +71,7 @@ Une démonstration réussit si les neuf critères sont prouvés ; la reproductib
 ## Sources de travail
 
 - [TASKS](../TASKS.md) : prochaines actions concrètes et preuves courantes.
-- [PLAN_COORDINATION](PLAN_COORDINATION.md) : détails des lots et dépendances ; les états datés n'annulent pas la présente synthèse.
+- [PLAN_COORDINATION](PLAN_COORDINATION.md) : détail historique des lots de décembre 2026 ; il ne donne pas l'état courant.
 - [VALIDATION_V1](VALIDATION_V1.md) : preuves et réserves par révision ; [DEMONSTRATION_AUTONOMIE](DEMONSTRATION_AUTONOMIE.md) : protocole réel.
 - [CAHIER_DES_CHARGES](CAHIER_DES_CHARGES.md), [ARCHITECTURE](ARCHITECTURE.md), [UX_UI_V1](UX_UI_V1.md) : exigences et contrats.
 - [Historique complet de la feuille de route](archives/ROADMAP_JUSQU_AU_2027-01-01.md) : anciennes décisions, détails et preuves, non liste de tâches actives. Les exigences toujours applicables sont conservées dans leurs référentiels ; seuls les jalons ci-dessus pilotent les travaux actuels.

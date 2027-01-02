@@ -1,5 +1,18 @@
 # Matrice de conformité V1
 
+## Lire d'abord : ce qui vaut aujourd'hui (2 janvier 2027)
+
+Les sections suivantes sont des preuves datées, chacune pour sa révision : une preuve ancienne ne décrit pas l'état courant. Priorités et avancement : [ROADMAP](ROADMAP.md).
+
+| Sujet | Dernière preuve | Limite |
+|---|---|---|
+| Suite native Windows 11 | `8214db5` : 3 390 réussites, 0 échec, 4 exclusions | Ne qualifie ni l'enceinte ni l'autonomie |
+| Contrôles GitHub (Windows Server) | `8214db5` : 2 échecs, absents sous Windows 11 | 1 : `TEMP` en nom court Windows, refusé par la protection du nettoyage ; fixture corrigée. 2 : rejeu avant/après sans preuve, cause à établir |
+| Publication par l'application | Mission `7ab99816`, `9c8449d` | Après validation par un superviseur |
+| Contrôle avancé indépendant | Aucun en réel | Mission `b680805a` suspendue |
+| Ollama sous MXC dans la version installable | Non prouvé | Démarrage seul vérifié |
+| Démonstrations Q-A à Q-I | 0 sur 2 | G5 non qualifié |
+
 ## 2 janvier 2027 - sources D66, vérifications et portable G4
 
 - `7989016` : diagnostic du cadrage local `4908dbac` (1 appel Qwen2.5-coder7B, 20,86 s, 0 EUR) : les documents génériques apportaient les sources S, les deux fichiers Python nommés n'y figuraient pas ; synthèse de référentiel hors budget, lot vide refusé. Correction de la collecte ciblée Git épinglée pour réparation de fichiers existants, maintien des règles, limites, refus de fichiers non admissibles, absence non inventée, pas de changement du contrat de création. Cinq nouveaux cas et 229 tests Windows au total, 24,57 s. La preuve porte sur les entrées du cadrage, pas encore sur un résultat réel Qwen réussi.

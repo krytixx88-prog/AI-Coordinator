@@ -2,6 +2,8 @@
 
 > La présentation décrite ici (Accueil, liens discrets) est remplacée par [UX_UI_V1.md](UX_UI_V1.md) : « Projet » succède à « Accueil », « Outils » à « Catalogue ». Les règles restent valables.
 
+> Découverte d'un projet, règles permanentes : elle ne lance aucun code et ne modifie aucun fichier ; choisir un dossier n'autorise ni tests, ni synchronisation Git, ni agents, ni surveillance ; aucun dépôt Git n'est créé sans accord. Détail historique : [découverte du projet](archives/INTERFACE_DECOUVERTE_PROJET.md).
+
 > Décision du 31 décembre 2026 : les actions rapides ouvrent désormais les outils dédiés et leurs résultats, sans création automatique de cadrage ou de mission. La préparation d'une véritable intervention reste une action distincte. Un projet peut être un logiciel, un livrable ou une opération réelle ; le dossier sert alors à suivre les preuves, sans imposer du code. Le cycle de vie (terminé déclaré, archivé, rouvert pour évolution) conserve ces preuves et les décisions. Voir les décisions de recette de [PILOTAGE_INTELLIGENT.md](PILOTAGE_INTELLIGENT.md), [UX_UI_V1.md](UX_UI_V1.md) et le suivi `TASKS.md`. Le cadrage historique ci-dessous est à lire en tenant compte de cette évolution.
 
 **Statut : cadrage et trois choix validés par l'utilisateur le 23 décembre 2026. Lots A, B et C réalisés ; lot D en partie, voir « Réalisation ».** Dernier développement fonctionnel de la V1 : ensuite, seuls corrections, tests réels et finalisation. Le texte ci-dessous décrit l'état avant réalisation. Audit du code et de la documentation du 23 décembre 2026, commit `4e73bc7`. Appels à une IA pour cet audit depuis l'application : aucun.

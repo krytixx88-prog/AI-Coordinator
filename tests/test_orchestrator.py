@@ -1631,7 +1631,8 @@ def test_new_test_is_replayed_on_base_before_review_in_separate_enclosures(world
     chain, run_id=world(developer,reviewer,commands=([*TEST,'test_calc.py'],),acceptance=(criterion,))
     assert chain.execute(run_id)=='delivered',world.runs.run(run_id)['message']
     run=world.runs.run(run_id);proof=run['tests'].get('red_green_overlay')
-    assert proof and proof['base']==before and proof['head']==run['head_sha']
+    assert proof, [e['message'] for e in world.runs.events(run_id) if 'ejeu' in e['message']]
+    assert proof['base']==before and proof['head']==run['head_sha']
     assert proof['red']=={'test_calc.py::test_add':'passed','test_calc.py::test_negative':'failed'}
     assert set(proof['green'].values())=={'passed'}
     assert observed and observed[-1]['rouges']==['test_calc.py::test_negative']
