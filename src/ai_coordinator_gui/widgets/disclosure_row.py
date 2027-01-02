@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSize, Qt
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from ..theme import PALETTE
+from .icons import icon
 
 
 class DisclosureRow(QWidget):
@@ -38,6 +39,8 @@ class DisclosureRow(QWidget):
         head.setSpacing(12)
 
         self.toggle_btn = QPushButton(self._header_text())
+        self.toggle_btn.setIconSize(QSize(14, 14))
+        self._refresh_header_icon()
         self.toggle_btn.setObjectName("DisclosureHeader")
         self.toggle_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.toggle_btn.clicked.connect(self.toggle)
@@ -62,8 +65,10 @@ class DisclosureRow(QWidget):
         root.addWidget(self.body_widget)
 
     def _header_text(self) -> str:
-        arrow = "▾" if self._expanded else "▸"
-        return f"{arrow}  {self._title}"
+        return self._title
+
+    def _refresh_header_icon(self) -> None:
+        self.toggle_btn.setIcon(icon("bas" if self._expanded else "droite", PALETTE["text_muted"], 14))
 
     def set_title(self, title: str, *, meta: str | None = None, meta_color: str | None = None) -> None:
         self._title = title
@@ -79,6 +84,7 @@ class DisclosureRow(QWidget):
     def set_expanded(self, expanded: bool) -> None:
         self._expanded = bool(expanded)
         self.toggle_btn.setText(self._header_text())
+        self._refresh_header_icon()
         self.body_widget.setVisible(self._expanded)
 
     def clear_body(self) -> None:
