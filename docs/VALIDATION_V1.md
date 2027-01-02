@@ -1,5 +1,18 @@
 # Matrice de conformité V1
 
+## 2 janvier 2027 - mission réelle cache documentaire (G1/G2), non intégrée
+
+Mission `a442f389-1359-4990-a8e8-bc0396a33943`, cadrage `0f579f06-16ce-4137-b9a7-7b78a7b43e6a`. Base `80f887c`, candidat `a44358273d8b2979b027d2f1864c3749e7234851` (deux fichiers autorisés uniquement). Cadrage 144,5 s, Claude Opus 5.5 (112,08 s, 0 EUR enregistré), développement 97,14 s, revue non indépendante Claude. Conclusion de l'application : **attention, aucune livraison ni publication** ; correction non lancée jusqu'au bout, pas d'écriture validée dans la mémoire. Accord de publication automatique enregistré pour origin/developpement, jamais utilisé sans livraison.
+
+- Collecte 99 cas et compileall réussis dans l'application. Après développement, 61 réussites + 39 erreurs de préparation Git ; compléments 561 réussites, 45 échecs + 29 erreurs non vérifiés au banc ; compileall réussi. Le nouveau test demandé par l'agent a échoué au setup Git, pas sur l'assertion de concurrence. La revue a correctement marqué les trois critères non vérifiés.
+- Contrôle superviseur sur le candidat exact revu : **100 tests natifs Windows réussis** (12,69 s), commande `python -m pytest -q --import-mode=importlib -p no:cacheprovider tests/test_framing_sources.py tests/test_exigences.py`. Même nouveau test injecté sur le module de base `80f887c` : **1 échec KeyError attendu**, 34 désélectionnés. Oracle indépendant réalisé sur quatre/six objets Git fictifs : 2 échecs avant et 3/3 après, conservation de l'objet tronqué refusé. Ces preuves externes ne sont pas un contrôle indépendant automatisé de l'application. La branche de mission locale reste intacte ; aucun contournement du verdict.
+
+### Diagnostic S4 du banc AppContainer
+
+Les deux missions antérieures ont le même profil (169 échecs + 168 erreurs, 362 réussites), empreinte AppContainer natif et non MXC. Reproduction minimale dans l'enceinte : Python accès temporaire et Qt offscreen fonctionnent, lecture Git de copie existante fonctionne. Git 2.56.1.windows.2 et 2.56.0.windows.4 : 6/6 init backend files/défaut échouent sur verrou HEAD, 3/3 reftable réussissent ; témoin hôte 9/9. Reftable limité au processus : init/add/commit/branch/switch/status réussissent 7/7, clone local échoue encore, y compris chemin relatif ou destination précréée ; clone hôte 4/4. Une enceinte imbriquée refuse ses droits. Ne pas modifier le format réel ni contourner les protections. Les tests de structure sans Git imbriqué passent 20/20 + 1 exclusion.
+
+`80f887c` : 7 défauts de portée/exclusions réparés, 223 tests Windows puis 48 ciblés. Exclusions historiques explicites non exécutées, aucune preuve inventée ni relance inutile. Cause Git/enceinte imbriquée localisée ; qualification hôte distincte et diagnostic individuel encore nécessaires. `a21ae85` : 3 anomalies Structure, 26 + 7 tests et captures Qt Windows 960/1240 ; `4e1eb90` : 6 anomalies de consentement et retours asynchrones, 17/17 tests. Les trois commits publiés sur developpement, main intacte.
+
 ## 2 janvier 2027 - G1.8 et G3, preuves ciblées
 
 - `2e15f98` : publication après intégration autorisée, consentement par projet/remote/branche, refus branche stable/divergence/destination changée, push normal, confirmation du SHA distant et reprise idempotente après perte de confirmation. Dépôts Git locaux réels et Qt : 203 tests ciblés moteur/sélection, 132 voisins GUI, aucun échec. Les commandes de complément et de comparaison avant/après gardent import-mode et cache ; les droits et limitations du banc restent à diagnostiquer. Publication distante de ce code par superviseur vérifiée, pas encore publication depuis application vers le vrai dépôt GitHub.
