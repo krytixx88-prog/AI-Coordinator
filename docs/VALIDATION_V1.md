@@ -1671,3 +1671,66 @@ Aucun de ces essais ne remplace la recette globale du produit.
   résultats (casse unique et deux expressions incluses) sont justes.
   Prochaine étape : cadrage complet via agent autorisé sans frais,
   puis preuve avant/après, aucune intégration d'un résultat réservé.
+
+
+## D66 et G1 - mission réelle tableaux, correction mesurée et livraison suspendue (02/01/2027 02 h 24)
+
+- `096fb8d1b83b73f3d546d1f34da287ade5fa5fc9` : les identifiants
+  S seuls ne constituent plus des exigences ; une note substantielle
+  doit citer chaque fichier code/test explicite. Un relais au niveau
+  courant exact reprend seulement les parties non exploitables et
+  conserve les notes utiles, sans imposer Opus ni relâcher la gratuité
+  stricte. 6 contre-exemples reproduits sur l'origine, 220 tests voisins
+  et 12 contrôles finaux réussis. Une note structurellement valide
+  n'est pas une preuve de vérité.
+- `6b749c59cd222dd7c8afe63c5b62948299137160` : contrôle automatique
+  revérifie sous verrou l'intégration, les preuves bloquantes et coûts ;
+  retrait même après contrôle conserve la preuve mais empêche sa
+  transmission future, résultat avancé non concluant jamais appelé
+  approuvé. Coût abonnement automatique : lecture de quota effective
+  requise, état de facturation historique Claude non suffisant,
+  les deux indicateurs booléens Codex explicitement faux ou état
+  inconnu ; nouvelle lecture avant appel. Le contrôle manuel reste
+  distinct. 30 + 25 + 25 + 6 contrôles natifs réussis. Aucun appel IA
+  dans ce lot.
+- Cadrage réel `15beb8ec-98dc-470f-a799-497692e4e358` sur
+  `6b749c5` : 99,9 s écoulées, cinq appels qwen3:8b dont deux
+  rejets désormais tracés, puis claude-sonnet-5-5 (24,797 s,
+  38 422 caractères transmis), coûts rapportés nuls pour six appels.
+  Niveau courant autorisé ; restriction Sonnet dans cette session,
+  sans modifier les préférences persistantes. Deux sources exactes,
+  un lot standard sur tableaux.py et son test, critères exploitables,
+  aucune question/source manquante. Relais réel démontré.
+- Mission `b680805a-c0b3-4ea9-9d2b-9499686e71db`, origine
+  `6b749c59cd222dd7c8afe63c5b62948299137160`, candidat
+  `755257af3ae2811e7ff481f3d1261df5ae1dc04c` : un appel
+  claude-sonnet-5-5 de niveau 2, 27,297 s (80,2 s écoulées jusqu'à
+  suspension), coût supplémentaire rapporté 0. Deux fichiers modifiés,
+  17/17 tests en enceinte et compilation réussie. Rejeu rouge/vert
+  **par l'application** avec exactement les tests du candidat sur
+  l'origine : 17 identifiants, 16 réussites + 1 assertion échouée
+  (test_case_is_exact_when_ambiguous_and_free_when_unique), 17/17 sur
+  candidat. SHA256 des tests superposés
+  3e2ff981eaedbaf88e3c37355c79b37186c17f112d1048a074d30a2a26727f4d.
+  Oracle indépendant (dix entrées, y compris collision avec colonne
+  non numérique et nom long ambigu) : 3/10 sur origine, 10/10 sur
+  candidat. La performance du balayage reste quadratique ; 8 000
+  caractères répétés, médianes 107,71 ms avant contre 114,51 ms
+  après (trois mesures chaque). Le tri/balayage efficace n'est
+  donc pas démontré. Contrôle final niveau 3 indisponible : Codex
+  attend MXC dans ce profil, Opus non autorisé dans la session,
+  agents gratuits non avancés. **Mission suspendue, aucun contrôle
+  indépendant avancé, aucune intégration ou publication du candidat.**
+  Rapport local `.local/mode-developpement/rapports/mission-b680805a-provisoire.md`.
+  La première passe et le rejeu sont réels ; G1/G3/G5 non qualifiés.
+- `256cf893c4bf0da1433754fd982e0f63be34bcdc` : correction UX de
+  la fiche Mission à 960×640 : statut automatique et retrait
+  initialement hors viewport alors que l'intégration restait visible.
+  Pied fixe compact, détail daté défilable préservé, actions
+  d'intégration/approfondissement conservées, état retiré masquant
+  son lien. Captures vérifiées à 960×640 et 1240×800 sur profil
+  fictif. 3 tests de la copie puis 15/15 tests natifs après intégration.
+  Preuves locales `.local/ux-controle-footer-b148400/`.
+- Publications sur developpement vérifiées, main intacte, aucun
+  secret détecté par Gitleaks ; la branche résultat de la mission
+  reste locale et non intégrée.
