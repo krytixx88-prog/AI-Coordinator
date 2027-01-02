@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import time
 from pathlib import Path
 
@@ -46,9 +47,10 @@ SUB_PAGES: dict[str, str] = {"projects": "Changer de projet", "scoping": "Demand
 
 
 class MainWindow(QMainWindow):
-    def __init__(self, viewmodel: CoordinatorViewModel) -> None:
+    def __init__(self, viewmodel: CoordinatorViewModel, *, preview: bool = False) -> None:
         super().__init__()
         self._vm = viewmodel
+        self._preview = preview
         self._page = "dashboard"
         self._quality_parent = "settings"
         self._seen: object = None
@@ -67,7 +69,9 @@ class MainWindow(QMainWindow):
         root = QVBoxLayout(central)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
-        root.addWidget(Header(__version__))
+        revision = os.environ.get("AIC_DEV_REVISION", "")[:12] if self._preview else ""
+        suffix = (" · APERÇU DEV " + revision).rstrip() if self._preview else ""
+        root.addWidget(Header(__version__ + suffix))
         outer = QHBoxLayout()
         outer.setSpacing(0)
         root.addLayout(outer, 1)
@@ -153,8 +157,7 @@ class MainWindow(QMainWindow):
         self._resume_timer = QTimer(self)
         self._resume_timer.setInterval(60_000)
         self._resume_timer.timeout.connect(self._resume_due)
-        if self._vm.coordination is not None:
-            self._resume_timer.start()
+        self._start_resume_timer()
         # Projet et Structure suivent une mission en cours sans relire le dossier à chaque fois.
         self._watch_timer = QTimer(self)
         self._watch_timer.setInterval(3_000)
@@ -187,6 +190,10 @@ class MainWindow(QMainWindow):
         self.navigate_to("dashboard")
         self.refresh_all()
         explain(self)
+
+    def _start_resume_timer(self) -> None:
+        if self._vm.coordination is not None and not self._preview:
+            self._resume_timer.start()
 
     def _listen(self) -> None:
         now = time.monotonic()
@@ -627,8 +634,8 @@ class MainWindow(QMainWindow):
         if not all(stopped):
             self._beat = time.monotonic()
             self._beat_timer.start()
+            self._start_resume_timer()
             if self._vm.coordination is not None:
-                self._resume_timer.start()
                 self._watch_timer.start()
             event.ignore()
             self.statusBar().showMessage("Une activité se termine encore : réessayez dans un instant.")

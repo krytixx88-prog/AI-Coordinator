@@ -154,11 +154,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="Chemin alternatif vers projects.json (hors des dépôts surveillés).",
     )
     parser.add_argument("--development", action="store_true", help="Version source, profil de recette isolé obligatoire.")
+    parser.add_argument("--preview", action="store_true", help="Aperçu de recette : reprises automatiques désactivées.")
     args = parser.parse_args(argv)
+    if args.preview and not args.development:
+        parser.error("Le mode aperçu exige le mode développement.")
     if args.development:
         if getattr(sys, "frozen", False):
             parser.error("Le mode développement nécessite le code source.")
-        if args.projects_store is None or args.projects_store.resolve().is_relative_to(default_data_dir().resolve()):
+        production = {default_data_dir().resolve()}
+        if os.name == "nt":
+            production.add((Path.home() / "AppData" / "Local" / "AI-Coordinator-GUI").resolve())
+        if args.projects_store is None or any(args.projects_store.resolve().is_relative_to(place) for place in production):
             parser.error("Le mode développement exige un profil de recette distinct via --projects-store.")
 
     try:
@@ -198,8 +204,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         vm = build_viewmodel(args.projects_store)
         telemetrie.start(vm.coordination.data_dir / "telemetrie", __version__)
         liberer = vm.coordination.garder_bases()
-        window = MainWindow(vm)
-        if args.development:
+        window = MainWindow(vm, preview=args.preview)
+        if args.preview:
+            window.setWindowTitle("AI Coordinator — Aperçu développement (profil de recette, reprises arrêtées)")
+        elif args.development:
             window.setWindowTitle("AI Coordinator — Développement (profil de recette)")
     except Exception:
         _demander("AI Coordinator n'a pas pu démarrer.", "Vos projets et vos données ne sont pas effacés. Fermez les autres "
