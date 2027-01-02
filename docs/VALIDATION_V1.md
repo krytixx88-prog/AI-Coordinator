@@ -1,5 +1,14 @@
 # Matrice de conformité V1
 
+## 2 janvier 2027 - mission CSV et publication automatique réelle (preuve G1.8)
+
+Mission `7ab99816-60c2-42ce-a7a6-c15b4902f69b`, base `d43abf5`, candidat `9c8449d6a6d1b4a03294d65b7ae8f0fdd30fff26`, deux fichiers `src/core/tableaux.py` et `tests/test_tableaux.py`. Cadrage local `4908dbac` Qwen2.5-coder7B : 20,86 s, 44,1 s total, aucun lot exploitable : refus, aucun travail lancé. Reprise `d3b43f23` Claude 97,8 s : conforme. Mission lancée puis livrée en 123,2 s. 16 tests réussis dans l'enceinte, compileall vert. Revue app non indépendante (2/3 critères non vérifiés, preuve originale manquante) ; aucune autre IA avancée prête, Codex attend MXC non activée sur ce profil. Aucun changement de protection.
+
+Contrôle superviseur indépendant : oracle de quatre demandes calculées (trois contre-exemples sur la base, 4/4 candidat). Rejeu même fichier de tests candidat sur base `d43abf5` : 5 échecs attendus, 11 réussites ; sur candidat : **16/16**. Diff exact deux fichiers et aucun verrou/réserve nécessitant accord supplémentaire. Intégration supervisée par `integrate_and_publish` : **le service a publié automatiquement sur GitHub, statut published, SHA distant 9c8449d confirmé, main 09406bd intacte**. C'est une preuve réelle G1.8 avec consentement de destination, pas une démonstration Q-A–Q-I complète ni une preuve de reprise sans superviseur.
+
+- `551e660` et `d43abf5` : diagnostic JSON Git d'une fixture et sonde indépendante même SID, isolée `-I -B`, chemin Git absolu hors dossier courant. 53 tests ciblés puis 76 voisins ; hook 116 tests agent. AppContainer réel : une assertion en échec et une erreur setup Git, seule seconde non vérifiée ; les deux non passants conservés. Expérience distincte reftable processus seul sur a4435827 : 99/100 tests réussis, un échec reflection.snapshot ; backend réel et verdict initial inchangés.
+- `c53cc03` : sept contre-exemples de confirmations/outils directs (Entrée, contexte/sélection/dossier) reproduits et corrigés. 26 tests Qt Windows dont huit routes Projet. Aucun diagnostic PC, IA ni suppression réels dans ce banc fictif.
+
 ## 2 janvier 2027 - mission réelle cache documentaire (G1/G2), non intégrée
 
 Mission `a442f389-1359-4990-a8e8-bc0396a33943`, cadrage `0f579f06-16ce-4137-b9a7-7b78a7b43e6a`. Base `80f887c`, candidat `a44358273d8b2979b027d2f1864c3749e7234851` (deux fichiers autorisés uniquement). Cadrage 144,5 s, Claude Opus 5.5 (112,08 s, 0 EUR enregistré), développement 97,14 s, revue non indépendante Claude. Conclusion de l'application : **attention, aucune livraison ni publication** ; correction non lancée jusqu'au bout, pas d'écriture validée dans la mémoire. Accord de publication automatique enregistré pour origin/developpement, jamais utilisé sans livraison.

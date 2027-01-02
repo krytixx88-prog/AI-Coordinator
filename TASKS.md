@@ -11,7 +11,7 @@
 | Ordre | Travail | Condition pour clôturer |
 |---|---|---|
 | 1 | G1/G2 : travailler depuis le vrai dépôt `developpement` | Version source et profil préservés ; vrai projet sélectionné, structure métier compréhensible ; diagnostic d'échec des tests dans l'enceinte identifié et corrigé sur preuve. |
-| 2 | G1 : enchaîner des corrections utiles, par capacités G1.1–G1.8 ([ROADMAP](docs/ROADMAP.md)) | Deux missions réelles faites (`b756b74`, `ab1ac76`), avec réserves acceptées par intervention : reste un seul accord sans réserve manuelle, contrôle indépendant concluant (diagnostic des 337 échecs/erreurs en enceinte), publication automatique autorisée (`2e15f98` testée en Git local/Qt, preuve réelle GitHub depuis application restante) et contrôle approfondi automatique (non prouvé), puis mission sans Claude/Codex (exigence conservée, non prioritaire). |
+| 2 | G1 : enchaîner des corrections utiles, par capacités G1.1–G1.8 ([ROADMAP](docs/ROADMAP.md)) | Deux missions réelles faites (`b756b74`, `ab1ac76`), avec réserves acceptées par intervention : reste un seul accord sans réserve manuelle, contrôle indépendant concluant (diagnostic des 337 échecs/erreurs en enceinte), publication automatique autorisée (preuve GitHub depuis application `9c8449d`, après validation superviseur) et contrôle approfondi automatique (non prouvé), puis mission sans Claude/Codex (exigence conservée, non prioritaire). |
 | 3 | G3 : apprendre des corrections | Rappel mesuré sur une mission suivante, contexte valide et invalidation vérifiés. |
 | 4 | G2/G4 : qualification technique et ergonomie de la version unique | S4 mesuré sur le PC, contrôles adaptés, relais Ollama/MXC empaqueté, interface utilisable ; une suite complète au jalon. |
 | 5 | G5 : deux parcours réels Q-A à Q-I | 0/2 à ce jour. FICSIT AI prioritaire puis second objectif pertinent ; Skali ensuite. |
@@ -26,6 +26,8 @@
 - Maintenir une synthèse courte ici et rattacher chaque nouveau résultat à la révision, aux preuves et au lot. Ne pas recopier le cahier des charges, le plan ou le détail des preuves. La voix et le futur dialogue relèvent de J1, sans deuxième moteur.
 
 ## Derniers résultats acquis — pas le verdict de la fusion
+
+- Mission CSV `7ab99816` : 16/16 en enceinte, même suite sur ancienne révision 5 échecs +11 réussites puis 16/16 sur candidat, oracle 4/4. **Intégration puis publication GitHub par AI Coordinator `9c8449d` vérifiée**, sans réserve de verrouillage ; contrôle applicatif non indépendant et preuve avant/après apportée par superviseur, pas G1/G5 complet. `c53cc03` outils directs 26/26, `551e660`/`d43abf5` diagnostic Git par nøud validé en AppContainer, 53+76 tests. D66 local : extraction initiale hors sujet faute sources code nommées, correction ciblée en cours.
 
 - Mission cache documentaire vraie `a442f389` (candidat `a4435827`) : correction par AI Coordinator, 100 tests natifs + oracle indépendant 3/3 (2 défauts avant), mais contrôle app non indépendant/Git AppContainer : **attention, non livrée**. Diagnostic S4 : backend refs files, clone local MSYS et enceintes imbriquées incompatibles ; ne pas assimiler à un défaut produit. `80f887c` déferrals affichés, 223+48 tests ; `a21ae85` Structure et `4e1eb90` consentements publiés. Prochaine action : preuves individuelles du banc sans abaisser les garde-fous. Voir VALIDATION_V1.
 
